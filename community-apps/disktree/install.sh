@@ -102,8 +102,10 @@ ensure_rustup() {
   local rustc_path
   rustc_path=$(cd "$ROOT" && command -v rustc)
   echo ">> $(cd "$ROOT" && rustc --version) ($rustc_path)"
-  if [[ $rustc_path != *'/.cargo/bin/'* ]]; then
-    echo "error: rustc is not rustup's ($rustc_path). Put ~/.cargo/bin first on PATH." >&2
+  # rustup's proxies live in ~/.cargo/bin, or in /usr/bin when rustup is the
+  # distro package (there rustc is a link to rustup).
+  if [[ $rustc_path != *'/.cargo/bin/'* && $(readlink -f "$rustc_path") != */rustup ]]; then
+    echo "error: rustc is not rustup's ($rustc_path). Put ~/.cargo/bin or rustup's proxies first on PATH." >&2
     exit 1
   fi
   # Must run inside the tree. rust-toolchain.toml selects 1.97, and
