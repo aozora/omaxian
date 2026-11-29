@@ -304,6 +304,46 @@ Historical first meter-only pass. Current state is the 4.5.0-rc2 rows above
 | `default/omarchy/omarchy-menu.jsonc` | `setup.default.agent.*` (branded `iconFont: omarchy`) | **ported** — same actions/checked; Nerd Font `󰚩` / Copilot `` (no omarchy.ttf) | `local` | **keep** | Needed by `omarchy-agent --pick` when no default is set. |
 | `config/i3/config.d/02_keybindings.conf` | Hypr `SUPER+SHIFT+CTRL+A` → `omarchy-agent --pick` | **added** `$MOD+Shift+Ctrl+a` | `local` | **keep** | |
 
+## 4.6.0-rc1 (2026-11-27)
+
+Impact note: [v4_6_0_rc1.md](v4_6_0_rc1.md).
+
+| File | Upstream | omaxian | Transform | Status | Notes |
+|---|---|---|---|---|---|
+| `plugins/agents/Panel.qml` | wlr `ToplevelManager` focus, `uwsm-app` launch | `i3-msg` focus by class, else `gtk-launch` | `T3` | **keep** | |
+| `plugins/agents/Panel.qml` | theme / plugin / app / game starter tiles | theme and plugin only | `local` | **keep** | App and game skills and Game Vibes are not ported. |
+| `plugins/agents/` | `omarchy.local-models` service | absent; the panel's null checks leave local models out | — | **keep** | Some add-screen copy still mentions local models. |
+| `plugins/panels/tailscale/` | full panel | `TailscaleIcon.qml` only | — | **keep** | Imported by the agents panel. |
+| `Ui/qmldir`, `Ui/ScreenMoveRemap.qml` | removed | kept | `T1` | **keep** | Port bar and dock use it. |
+| `plugins/bar/**` (`Bar.qml`, `BarModel.js`, `Tray`, `Workspaces`, `ScreenRecording`) | bar changes | port version | — | **keep** | Only the changes listed in the rows below are merged. |
+| `plugins/bar/widgets/Indicators.qml`, `Bar.qml` | hover zone replaces the centre-section peek; blocks mirror by `fixedEdge` | hover zone merged; `fixedEdge` only places the zone, blocks are not mirrored | `local` | **keep** | `Bar.fixedEdgeFor` derives the edge from the section. |
+| `plugins/panels/monitor/` | rebuilt display panel | port xrandr panel | — | **keep** | |
+| `plugins/menu/Menu.qml`, `services/AppLibrary.qml`, `services/hidden-entries.sh`, `plugins/services/idle/Service.qml`, `shell.qml`, `Ui/KeyboardPanel.qml` | changes | port version | — | **keep** | Not merged for 4.6.0-rc1. |
+| `bin/omarchy-tray-context-menu` | `hyprctl cursorpos` + monitor scaling | `xdotool getmouselocation` | `drop-hyprctl` | **keep** | |
+| `plugins/menu/Menu.qml` | Delete on an app asks to uninstall it | Delete unbound | `local` | **keep** | `AppLibrary.qml` has no `remove()`. |
+| `bin/omarchy-install-ai-cli` | installs from pacman | checks `PATH`, wires dispatcher and instructions | `local` | **keep** | |
+| `bin/omarchy-agent-make` | omarchy skills, app and game | omaxian skill, theme and plugin | `local` | **keep** | |
+| `bin/omarchy-agent-account-add`, `bin/omarchy-default-agent` | `omarchy-agent-launcher` per agent | dropped | `local` | **keep** | `omarchy-agent-launcher` is not ported. |
+| `services/AppLibrary.qml` (icon sets) | drawn icons found by the icon index | lists the hicolor links into `current/icons` and prefers those names | `local` | **keep** | The port asks the icon theme before the index, so Papirus would win. |
+| `plugins/menu/Menu.qml` (icon sets) | image picker with previews | `icon-sets` menu provider | `local` | **keep** | `omarchy-icons-switcher` and `-preview` not ported. |
+| `bin/omarchy-theme-set-templates` | `--icons` mode | same mode on the port's `sed` renderer | `local` | **keep** | |
+| `bin/omarchy-icons-install` | requires `gum` | falls back to `read` | `local` | **keep** | |
+| `plugins/bar/Bar.qml` (`foldedPanel`) | audio and Bluetooth panels sit on the bar | when not placed, their hotkeys and clicks open the Control Panel tab | `local` | **keep** | |
+| `plugins/panels/controlpanel/{Audio,Bluetooth}Tab.qml` | — | follow 4.6.0-rc1: unplugged inputs hidden, BlueZ sink shortcut, `omarchy-bluetooth` | `local` | **keep** | Separate rewrites: re-check on each upstream panel change. List caching, MPRIS stream names and keyboard navigation not ported. |
+| `bin/omarchy-theme-install` | requires `gum` | falls back to `read` | `local` | **keep** | |
+| `bin/omarchy-theme-set` (installed themes) | denies `.lua`, terminal configs, `vscode.json` | also denies `i3.conf` and `fastfetch.jsonc` | `local` | **keep** | Add any new template that can run a command. No `alacritty.toml` palette conversion. |
+| `bin/omarchy-theme-set` (`icons.theme`) | no GTK icon theme file | name restricted before it reaches `sed` | `local` | **keep** | |
+| `bin/omarchy-toggle-window-gaps` | `omarchy-hyprland-window-gaps-toggle` | i3 include plus `border pixel` on open windows | `drop-hyprctl` | **keep** | |
+| `bin/omarchy-window-corners`, `bin/omarchy-window-style-apply` | `omarchy-hyprland-corners`, Lua toggles | `picom.conf` radius and `window-style.json` for the shell | `drop-hyprctl` | **keep** | Theme and sharp windows are both square; sharp also squares the shell. |
+| `.xsessionrc` | `env-bootstrap` leads `PATH` with `agent-accounts/bin` | same, in `.xsessionrc` | `local` | **keep** | |
+| `bin/omarchy-notification-send` | `--sticky` shell hint | also sets expiry 0 for dunst | `local` | **keep** | |
+
+## Notification history for dunst (2026-11-28)
+
+| File | Upstream | Omaxian | Kind | Verdict | Notes |
+|---|---|---|---|---|---|
+| `plugins/bar/widgets/Notifications*` (`omaxian.notifications`) | `plugins/notifications` is itself the notification daemon (service: pop-ups, stacks, actions, history, Do Not Disturb) | dunst stays the daemon and draws the pop-ups. The widget adds a bell with a new-notification count and a history panel: grouped by app, show again, remove, clear all, Do Not Disturb. The service re-reads `dunstctl` when dunst signals a change (`gdbus monitor`) via `shell/scripts/notifications-state.sh` | `local` | **keep** | No code shared with upstream. Not possible from dunst's history: on-screen and held-back notifications (held-back ones are only counted), action buttons, images sent as data. Bodies are shown as plain text. History is 50 entries (`history_length` in both dunstrcs). `Super+Shift+Alt+,` opens it, as upstream. Replaces the "pop last" button and `scripts/notifications.sh`. |
+
 ## Not ported (absent from omaxian by decision — not a divergence to track)
 
 `plugins/{lock,background,clipboard,notifications,image-picker,dev-gallery}`,
