@@ -3,8 +3,8 @@
 GPUI treemap for finding what fills a disk, marking it, and removing it after
 a review. Local directories and SSH hosts.
 
-Port of [tobi/disktree](https://github.com/tobi/disktree) 0.11.0
-(upstream commit `9b18b27`, pinned in `.omaxian-upstream-commit`). Full upstream
+Port of [tobi/disktree](https://github.com/tobi/disktree) 1.5.0
+(upstream commit `73bdbb3`, pinned in `.omaxian-upstream-commit`). Full upstream
 docs: [`README.upstream.md`](README.upstream.md).
 
 This is a **standalone app**, not a Quickshell plugin. It lives under
@@ -21,7 +21,7 @@ This is a **standalone app**, not a Quickshell plugin. It lives under
 
 GPUI already opens on X11 or Wayland. Pacman paths in the removal rules are
 refusals (`/var/lib/pacman`, `/var/cache/pacman/pkg`), not a package manager
-this port calls. The portable Linux build still embeds musl `disktree-scan`
+this port calls. The portable Linux build still embeds musl `disktree-cli`
 helpers so an SSH scan can drop a static binary on the remote host.
 
 ## Requirements
@@ -40,21 +40,21 @@ to that toolchain (the one named by `rust-toolchain.toml`, not the default
 ## Install
 
 ```bash
-community-apps/disktree/install.sh                # pinned upstream binary
-community-apps/disktree/install.sh --from-source  # rustup + make install
+community-apps/disktree/install.sh  # rustup + make install (see below)
 ```
 
-The default downloads upstream's `v0.11.0` x86_64 release pinned in
-`.omaxian-prebuilt`, checks its sha256, installs the runtime packages only,
-and runs the same `make install` recipe with the build step skipped. No rustup.
-It builds from source when that binary cannot be used (other architectures,
-local changes; see [`../README.md`](../README.md#pre-built-binaries-omaxian-prebuilt)).
-When bumping `.omaxian-upstream-commit`, update `url=`, `sha256=` and `tree=`
-in `.omaxian-prebuilt` too.
+Upstream has tagged 1.5.0 but published no binary release for it (the newest is
+0.11.0), so the port has no `.omaxian-prebuilt` and `install.sh` builds from
+source: rustup and the build packages are needed. When upstream publishes a
+binary for the pinned commit, add the pin back (`url=`, `sha256=`, `tree=`,
+`src=`; see [`../README.md`](../README.md#pre-built-binaries-omaxian-prebuilt)),
+and make `install_prebuilt` in `install.sh` install `disktree-cli` too, as the
+Makefile does.
 
 | Path | Role |
 | ---- | ---- |
 | `~/.local/bin/disktree` | app, with embedded scan helpers |
+| `~/.local/bin/disktree-cli` | scanner in the terminal and over SSH |
 | `~/.local/share/applications/disktree.desktop` | launcher, including Open with for directories |
 | `~/.local/share/icons/hicolor/scalable/apps/disktree.svg` | icon |
 | `~/.config/i3/config.d/90_disktree.conf` | float rule, only if that file was missing |

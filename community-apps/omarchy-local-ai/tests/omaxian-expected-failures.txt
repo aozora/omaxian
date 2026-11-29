@@ -4,4 +4,5 @@ the pair unit mounts rank 0's inputs and reads the link from its environment fil
 the pair unit starts and stops rank 1 with itself
 a paired runtime may serve its prepared folder
 a state path mounts the rank folder writable
+the pair unit mounts rank 0 from the fallback data root
 the pair unit keeps the container restrictions
