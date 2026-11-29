@@ -1,9 +1,9 @@
 # Pre-built binary for install.sh (see community-apps/lib/prebuilt.sh).
 # Written by .github/workflows/community-apps.yml — do not edit by hand.
-url=https://github.com/aozora/omaxian/releases/download/apps-8dd1b71/omareel-8dd1b71-x86_64-linux.tar.gz
-sha256=9e676d46da324386e5424ccc0166c905b9c43db191720a7ebf8e655c33f104fd
-tree=8dd1b71aeb5a741dc1cf68f9c9133460ac2eff63
-src=a4a1d48a698ac0cea06ab27d5685283b82779e1a1fe6191b045ded69ec0285df
-bin=omareel-8dd1b71-x86_64-linux/omareel
+url=https://github.com/aozora/omaxian/releases/download/apps-aa86863/omareel-aa86863-x86_64-linux.tar.gz
+sha256=839a9247623c7b90e8a13f4af1d19a3d65356cbb14db58b383ed52ca650f9870
+tree=aa868631238234b325f941b57827b057a06a367b
+src=864452f2c5d2c340a396052ecedf16ea364e9c8ebca9269aa3821c285f65c50c
+bin=omareel-aa86863-x86_64-linux/omareel
 arch=x86_64
 qt=6.8
