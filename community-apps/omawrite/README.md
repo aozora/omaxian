@@ -14,7 +14,7 @@ This is a **standalone app**, not a Quickshell plugin. It lives under
 | Upstream (Omarchy / Hyprland) | This port |
 | ----------------------------- | --------- |
 | `omarchy pkg add omawrite` / Arch package | Debian `install.sh` → `~/.local` |
-| Portal file chooser / Widgets / PrintSupport | Same; needs `xdg-desktop-portal` and the GTK backend |
+| Widgets / PrintSupport; Open and Save through the XDG desktop portal | Same; needs `xdg-desktop-portal` + `xdg-desktop-portal-gtk` at runtime |
 | Theme from `colors.toml`; language from `~/.config/omarchy/language` | Unchanged |
 | Bundled IBM Plex Mono | Unchanged (embedded via resources.qrc, SIL OFL) |
 | Runtime dep `qt6-wayland` | Not installed. Uses XCB via `qt6-qpa-plugins` |
@@ -23,7 +23,7 @@ This is a **standalone app**, not a Quickshell plugin. It lives under
 
 ## Requirements
 
-- Qt 6 Quick / Controls, Widgets, PrintSupport
+- Qt 6 Quick / Controls, Widgets, PrintSupport, DBus
 - `xdg-desktop-portal` + GTK backend
 
 Build: `cmake` + `qt6-base-dev` + `qt6-declarative-dev`, or `qmake6` against `omawrite.pro`.
@@ -45,7 +45,8 @@ major.minor does not match the already-installed `libqt6core6t64`.
 
 | Path | Role |
 | ---- | ---- |
-| `~/.local/bin/omawrite` | app |
+| `~/.local/bin/omawrite` | app (wrapper when QML modules live under `~/.local/lib/qt6/qml`) |
+| `~/.local/libexec/omawrite` | real binary when the wrapper is used |
 | `~/.local/share/applications/omawrite.desktop` | launcher |
 | `~/.local/share/icons/hicolor/scalable/apps/omawrite.svg` | icon |
 

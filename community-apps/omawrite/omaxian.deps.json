@@ -21,7 +21,8 @@
   ],
   "manual": [
     "Build with community-apps/omawrite/install.sh. Prefers CMake; falls back to omawrite.pro + qmake6.",
-    "Uses QApplication + PrintSupport for system print; the desktop portal for file choosers.",
+    "Uses QApplication + PrintSupport for system print; the XDG desktop portal for Open and Save.",
+    "If apt cannot match libqt6core for qml6-module-qtquick-controls, place QtQuick/Controls under ~/.local/lib/qt6/qml/ — install.sh wraps the binary.",
     "Theme accent from ~/.local/state/omarchy/current/theme/colors.toml."
   ]
 }
