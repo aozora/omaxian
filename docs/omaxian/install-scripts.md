@@ -243,5 +243,5 @@ orphans left from older deploys.
 | `~/.config/omarchy/plugins/` | Community / third-party plugins | TUI helper, `omarchy-plugin-add`, or rsync |
 | `community-plugins/*/omaxian.deps.json` | Declared apt + manual deps for a port | maintainers |
 | `community-apps/*/omaxian.deps.json` | Declared apt / apt_build + manual deps for an app (read by its `install.sh` and the TUI) | maintainers |
-| `community-apps/*/.omaxian-prebuilt` | Pinned pre-built binary (url, sha256, source tree) | `.github/workflows/community-apps.yml` PRs; disktree by hand |
+| `community-apps/*/.omaxian-prebuilt` | Pinned pre-built binary (url, sha256, source tree) | `.github/workflows/community-apps.yml` PRs; disktree by hand (no pin at present) |
 | `~/.xsessionrc` | Exports `OMARCHY_PATH` and prepends `bin` to `PATH` | `deploy.sh` |
