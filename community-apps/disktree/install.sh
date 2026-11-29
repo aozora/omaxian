@@ -2,14 +2,13 @@
 # Omaxian / Debian install for disktree (GPUI disk treemap).
 # Run from this directory, or: community-apps/disktree/install.sh
 #
-#   ./install.sh                 # pinned upstream release binary (x86_64)
+#   ./install.sh                 # pinned binary if there is one, else build
 #   ./install.sh --from-source   # rustup + make install
 #   ./install.sh --skip-apt
 #
-# The default downloads the upstream release pinned in .omaxian-prebuilt and
-# checks its sha256 (Omaxian's disktree changes are packaging-only). It falls
-# back to building when there is no usable binary. Source builds embed static
-# musl disktree-scan helpers (SSH scans); Rust comes from rustup, not Debian.
+# There is no pinned binary now: upstream has published none for the pinned
+# version, so this builds from source. Source builds embed static musl
+# disktree-cli helpers (SSH scans); Rust comes from rustup, not Debian.
 
 set -euo pipefail
 
@@ -32,7 +31,7 @@ usage() {
   cat <<'EOF'
 Usage: install.sh [--from-source] [--skip-apt]
 
-  (default)      pinned release binary → ~/.local; builds when none is usable
+  (default)      pinned release binary → ~/.local; builds when there is none
   --from-source  apt build deps, rustup 1.97, make install to ~/.local
   --skip-apt     do not apt-get install deps
   Also installs the i3 float rule when missing.
@@ -103,8 +102,10 @@ ensure_rustup() {
   local rustc_path
   rustc_path=$(cd "$ROOT" && command -v rustc)
   echo ">> $(cd "$ROOT" && rustc --version) ($rustc_path)"
-  if [[ $rustc_path != *'/.cargo/bin/'* ]]; then
-    echo "error: rustc is not rustup's ($rustc_path). Put ~/.cargo/bin first on PATH." >&2
+  # rustup's proxies live in ~/.cargo/bin, or in /usr/bin when rustup is the
+  # distro package (there rustc is a link to rustup).
+  if [[ $rustc_path != *'/.cargo/bin/'* && $(readlink -f "$rustc_path") != */rustup ]]; then
+    echo "error: rustc is not rustup's ($rustc_path). Put ~/.cargo/bin or rustup's proxies first on PATH." >&2
     exit 1
   fi
   # Must run inside the tree. rust-toolchain.toml selects 1.97, and
@@ -165,6 +166,7 @@ cat <<EOF
 
 Installed:
   binary   $PREFIX/bin/disktree
+  cli      $PREFIX/bin/disktree-cli
   desktop  $PREFIX/share/applications/disktree.desktop
   icon     $PREFIX/share/icons/hicolor/scalable/apps/disktree.svg
 

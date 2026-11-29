@@ -235,6 +235,7 @@ orphans left from older deploys.
 | Path | Role | Written by |
 | --- | --- | --- |
 | `omarchy-quattro/` | Pinned upstream clone (gitignored, read-only) | `setup.sh` / `install.sh` when absent |
+| `omarchy-backgrounds/` | Pinned theme wallpapers (gitignored) | `install.sh` when absent |
 | `~/.local/share/omarchy/` (`$OMARCHY_PATH`) | Stock themes, `default/`, `bin/`, shell after deploy | `install.sh` + `deploy.sh` |
 | `~/.config/omarchy/shell.json` | User bar / Settings layout | `deploy.sh` once if missing |
 | `~/.config/omarchy/keyboard.json` | XKB layouts (Settings → Keyboard) | `deploy.sh` once from `/etc/default/keyboard` if missing |
@@ -242,5 +243,5 @@ orphans left from older deploys.
 | `~/.config/omarchy/plugins/` | Community / third-party plugins | TUI helper, `omarchy-plugin-add`, or rsync |
 | `community-plugins/*/omaxian.deps.json` | Declared apt + manual deps for a port | maintainers |
 | `community-apps/*/omaxian.deps.json` | Declared apt / apt_build + manual deps for an app (read by its `install.sh` and the TUI) | maintainers |
-| `community-apps/*/.omaxian-prebuilt` | Pinned pre-built binary (url, sha256, source tree) | `.github/workflows/community-apps.yml` PRs; disktree by hand |
+| `community-apps/*/.omaxian-prebuilt` | Pinned pre-built binary (url, sha256, source tree) | `.github/workflows/community-apps.yml` PRs; disktree by hand (no pin at present) |
 | `~/.xsessionrc` | Exports `OMARCHY_PATH` and prepends `bin` to `PATH` | `deploy.sh` |

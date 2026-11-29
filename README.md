@@ -179,6 +179,7 @@ When to re-run which script:
 | Alt+Ctrl+T                  | theme picker                                                            |
 | Super+Ctrl+A / B / W / P    | audio / bluetooth / network / power                                     |
 | Super+Ctrl+O / Super+Ctrl+S | Control Panel / Settings                                                |
+| Super+Shift+Alt+,           | notification history                                                    |
 | Super+1…0                   | workspaces (global; see [displays](docs/omaxian/customize/displays.md)) |
 | Super+Tab                   | next workspace on this monitor                                          |
 | Super+Alt+arrows            | move window to adjacent monitor                                         |
@@ -393,6 +394,10 @@ Standalone Omarchy apps (GTK/Qt/…, not Quickshell plugins) live in
 | [Cards](community-apps/cards/) | Klondike solitaire in four card series |
 | [Checkmate](community-apps/checkmate/) | 3D chess for one or two players |
 | [Aether](community-apps/aether/) | Theme maker: extract a palette from a wallpaper and apply it as an Omarchy theme |
+| [omarchy-local-ai](community-apps/omarchy-local-ai/) | Local model engine for Flowtunes and Fantasi, running models in rootless Podman on the GPU (no pairing or tailnet sharing) |
+| [Flowtunes](community-apps/flowtunes/) | Endless music generated on your machine; needs omarchy-local-ai |
+| [Fantasi](community-apps/fantasi/) | Image, video and music maker; needs omarchy-local-ai (only the music model has been run) |
+| [Omareel](community-apps/omareel/) | Screen recorder and editor; records X11 through the gpu-screen-recorder Flatpak, and its overlays cannot be kept out of the capture |
 
 Details: [`community-apps/README.md`](community-apps/README.md).
 
@@ -416,6 +421,9 @@ edit it. To move to a newer tag:
 rm -rf omarchy-quattro
 OMARCHY_UPSTREAM_REF=v4.0.6 ./scripts/install.sh
 ```
+
+Theme wallpapers come from a second pinned clone, `omarchy-backgrounds/`
+(`OMARCHY_BACKGROUNDS_REF`); delete it too to fetch a newer set.
 
 ---
 
