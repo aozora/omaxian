@@ -5,7 +5,7 @@ and computer audio as two tracks, transcribes locally with whisper.cpp, and
 optionally shows a live waveform on the bar.
 
 Port of [jankeesvw/omarchy-meeting-recorder](https://github.com/jankeesvw/omarchy-meeting-recorder)
-(upstream commit `854f200` on the `v1.8.0` line; pinned in `.omaxian-upstream-commit`).
+(upstream commit `29f1d8f`, `v1.9.0`; pinned in `.omaxian-upstream-commit`).
 Full upstream docs: [`README.upstream.md`](README.upstream.md).
 
 This is a **standalone app**, not a Quickshell community plugin. It lives under
@@ -32,7 +32,7 @@ already X11 / Pulse-compatible.
 Runtime (also in `omaxian.deps.json`):
 
 - `libgtk-4-1`, `libadwaita-1-0` (≥ 1.6)
-- `pulseaudio-utils` (`parec`, `pacat` — works with pipewire-pulse too)
+- `pulseaudio-utils` (`parec`, `pacat`, `pactl` — works with pipewire-pulse too)
 - `ffmpeg`
 - `libvulkan1` (optional GPU transcription; CPU fallback works)
 

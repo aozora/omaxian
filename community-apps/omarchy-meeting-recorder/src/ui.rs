@@ -24,10 +24,15 @@ use crate::notes::Notes;
 use crate::transcribe::{self, Abort, CANCELLED, Event, LANGUAGES};
 use crate::{APP_ID, APP_NAME, settings};
 
-const MIC_COLOR: (f64, f64, f64) = (0.21, 0.52, 0.89);
+use crate::theme::MIC_COLORS;
 const SYSTEM_COLOR: (f64, f64, f64) = (0.90, 0.38, 0.0);
 const FULL_SIZE: (i32, i32) = (480, 700);
 const COMPACT_SIZE: (i32, i32) = (300, 84);
+/// A wave in the minimized window, as high as there is room for two.
+const COMPACT_WAVE: i32 = 26;
+/// With more than two the waves are lower, so three still fit; from four on
+/// the window grows.
+const COMPACT_WAVE_MANY: i32 = 18;
 const DONE_SIZE: (i32, i32) = (1100, 760);
 /// The recording page with the notes next to it: wider, just as high.
 const NOTES_SIZE: (i32, i32) = (1100, FULL_SIZE.1);
@@ -97,9 +102,22 @@ struct Hub {
 
 impl Hub {
     fn new(app: &adw::Application) -> Rc<Self> {
+        let mic = Source::spawn(crate::audio::DEFAULT_MIC);
+        let system = Source::spawn(crate::audio::COMPUTER_AUDIO);
+        // The inputs chosen before, the microphones among them that are plugged in.
+        let (present, default) = crate::audio::microphones();
+        let mics = crate::audio::pick_mics(&present, &default, settings::load_mics().as_deref());
+        let computer = settings::load_computer_audio();
+        // Never nothing at all, and without a list the default microphone as before.
+        if present.is_empty() || mics.is_empty() && !computer {
+            mic.set_mics(&[crate::audio::DEFAULT_MIC.to_owned()]);
+        } else {
+            mic.set_mics(&mics);
+        }
+        system.set_input(computer.then_some(crate::audio::COMPUTER_AUDIO));
         let hub = Rc::new(Hub {
-            mic: Source::spawn("@DEFAULT_SOURCE@"),
-            system: Source::spawn("@DEFAULT_MONITOR@"),
+            mic,
+            system,
             statuses: ipc::Statuses::default(),
             windows: RefCell::default(),
         });
@@ -340,6 +358,12 @@ struct Recorder {
     /// Which camera that is, shown with more than one.
     camera_row: adw::ComboRow,
     cameras: Vec<(PathBuf, String)>,
+    /// Which inputs to record: one or more of the microphones there are,
+    /// and the computer audio.
+    mics_row: adw::ExpanderRow,
+    mic_rows: RefCell<Vec<MicRow>>,
+    computer_row: adw::ActionRow,
+    computer_check: gtk::CheckButton,
     webcam: crate::webcam::Webcam,
     /// Waiting for the camera's first frame before the audio starts or resumes.
     starting: Cell<bool>,
@@ -349,8 +373,16 @@ struct Recorder {
     /// What the camera sees, in the webcam row, before and while recording.
     webcam_preview: gtk::Picture,
     animation: TranscribeAnimation,
-    meters: [gtk::DrawingArea; 2],
-    compact_meters: [gtk::DrawingArea; 2],
+    /// A meter per microphone recorded, above the computer audio's.
+    mic_meters_box: gtk::Box,
+    mic_meters: RefCell<Vec<MicMeter>>,
+    system_meter: gtk::DrawingArea,
+    /// The computer audio's meter with its heading, hidden while it is off.
+    system_block: gtk::Box,
+    /// The minimized window's waves: one per microphone (each `MicMeter`'s
+    /// `compact`), then the computer audio's.
+    compact_waves: gtk::Box,
+    compact_system_meter: gtk::DrawingArea,
     dot: gtk::Label,
     timer: gtk::Label,
     compact_dot: gtk::Label,
@@ -358,10 +390,9 @@ struct Recorder {
     status_label: gtk::Label,
     button: gtk::Button,
     copy_button: gtk::Button,
-    /// Your own scripts from config.toml, hidden when there are none.
+    /// Copy path to clipboard, then your own scripts from config.toml, or how
+    /// to add them when there are none.
     actions_button: gtk::MenuButton,
-    /// In its place when there are none: opens the page on how to add them.
-    add_actions_button: gtk::Button,
     again_button: gtk::Button,
     done_title_row: adw::EntryRow,
     done_group: adw::PreferencesGroup,
@@ -422,12 +453,15 @@ struct Recorder {
     full_size: Cell<(i32, i32)>,
     started_at: Cell<i64>,
     paused: Cell<bool>,
-    frozen: [Frozen; 2],
+    /// The computer audio's levels while paused, for both of its meters.
+    system_frozen: Frozen,
     /// When the animation came on screen, to keep it there long enough.
     animation_since: Cell<Option<std::time::Instant>>,
     paused_secs: Cell<i64>,
     pause_began: Cell<i64>,
     pause_button: gtk::Button,
+    /// Shown while paused: throws the recording away, after asking.
+    discard_button: gtk::Button,
     import_button: gtk::Button,
     model_banner: adw::Banner,
     model_downloading: Cell<bool>,
@@ -571,24 +605,44 @@ impl Recorder {
                 }
             }
         });
+        let mics_row = adw::ExpanderRow::builder().title("Inputs").build();
+        let computer_check = gtk::CheckButton::builder()
+            .active(settings::load_computer_audio())
+            .valign(gtk::Align::Center)
+            .build();
+        let computer_row = adw::ActionRow::builder()
+            .title("Computer audio")
+            .subtitle("What the computer plays: the other side of a call")
+            .activatable_widget(&computer_check)
+            .build();
+        computer_row.add_prefix(&computer_check);
         group.add(&title_row);
         group.add(&format_row);
         group.add(&language_row);
+        group.add(&mics_row);
         group.add(&webcam_row);
         group.add(&camera_row);
         content.append(&group);
 
-        let frozen: [Frozen; 2] = Default::default();
-        let meters = [
-            meter(&mic, ("blue", MIC_COLOR), 56, &frozen[0]),
-            meter(&system, ("orange", SYSTEM_COLOR), 56, &frozen[1]),
-        ];
+        let system_frozen = Frozen::default();
+        let system_meter = meter(
+            levels_from(&system),
+            ("orange", SYSTEM_COLOR),
+            56,
+            &system_frozen,
+        );
         let meters_box = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(18)
             .build();
-        meters_box.append(&meter_block("You (microphone)", &meters[0]));
-        meters_box.append(&meter_block("Computer audio", &meters[1]));
+        // Filled with a meter per microphone once the choice is known.
+        let mic_meters_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(18)
+            .build();
+        meters_box.append(&mic_meters_box);
+        let system_block = meter_block("Computer audio", "", &system_meter);
+        meters_box.append(&system_block);
 
         content.append(&meters_box);
 
@@ -621,10 +675,18 @@ impl Recorder {
             .css_classes(["pill"])
             .visible(false)
             .build();
+        // While paused: throw the recording away and start over.
+        let discard_button = gtk::Button::builder()
+            .label("Discard…")
+            .tooltip_text("Throw this recording away")
+            .css_classes(["pill"])
+            .visible(false)
+            .build();
         let buttons = gtk::Box::builder()
             .spacing(10)
             .halign(gtk::Align::Center)
             .build();
+        buttons.append(&discard_button);
         buttons.append(&pause_button);
         buttons.append(&button);
         content.append(&buttons);
@@ -646,7 +708,7 @@ impl Recorder {
             .build();
         let done_header = gtk::Box::builder().spacing(12).build();
         let done_icon = gtk::Image::builder()
-            .icon_name("object-select-symbolic")
+            .icon_name("dialog-warning-symbolic")
             .pixel_size(20)
             .css_classes(["done-icon"])
             .valign(gtk::Align::Center)
@@ -726,16 +788,8 @@ impl Recorder {
             .label("Actions")
             .always_show_arrow(true)
             .css_classes(["pill"])
-            .visible(false)
             .build();
         left.append(&actions_button);
-        let add_actions_button = gtk::Button::builder()
-            .label("Add actions…")
-            .tooltip_text("How to run your own scripts on a meeting")
-            .css_classes(["pill"])
-            .visible(false)
-            .build();
-        left.append(&add_actions_button);
 
         let actions = gtk::Box::builder().spacing(8).homogeneous(true).build();
         let open_button = gtk::Button::builder()
@@ -854,11 +908,14 @@ impl Recorder {
         done.append(&left_column);
         done.append(&right);
 
-        // Compact mode: only the two waves and the clock.
-        let compact_meters = [
-            meter(&mic, ("blue", MIC_COLOR), 26, &frozen[0]),
-            meter(&system, ("orange", SYSTEM_COLOR), 26, &frozen[1]),
-        ];
+        // Compact mode: only the waves, one per input, and the clock. The
+        // microphones' waves come with their meters (`show_mic_meters`).
+        let compact_system_meter = meter(
+            levels_from(&system),
+            ("orange", SYSTEM_COLOR),
+            COMPACT_WAVE,
+            &system_frozen,
+        );
         let compact_dot = gtk::Label::builder()
             .label("●")
             .css_classes(["error"])
@@ -879,8 +936,7 @@ impl Recorder {
             .hexpand(true)
             .valign(gtk::Align::Center)
             .build();
-        compact_waves.append(&compact_meters[0]);
-        compact_waves.append(&compact_meters[1]);
+        compact_waves.append(&compact_system_meter);
         let compact_strip = gtk::Box::builder()
             .spacing(12)
             .margin_top(10)
@@ -941,6 +997,10 @@ impl Recorder {
         window.add_action(&find_action);
         let run_action = gio::SimpleAction::new("run-action", Some(glib::VariantTy::INT32));
         window.add_action(&run_action);
+        let copy_path_action = gio::SimpleAction::new("copy-path", None);
+        window.add_action(&copy_path_action);
+        let add_actions_action = gio::SimpleAction::new("add-actions", None);
+        window.add_action(&add_actions_action);
 
         let recorder = Rc::new(Recorder {
             window,
@@ -956,13 +1016,22 @@ impl Recorder {
             webcam_camera: RefCell::new(webcam_camera),
             camera_row,
             cameras,
+            mics_row,
+            mic_rows: RefCell::default(),
+            computer_row,
+            computer_check,
             webcam: crate::webcam::Webcam::new(frames_tx),
             starting: Cell::new(false),
             awake: Cell::new(0),
             webcam_preview,
             animation,
-            meters,
-            compact_meters,
+            mic_meters_box,
+            mic_meters: RefCell::default(),
+            system_meter,
+            system_block,
+            system_frozen,
+            compact_waves,
+            compact_system_meter,
             dot,
             timer,
             compact_dot,
@@ -971,7 +1040,6 @@ impl Recorder {
             button,
             copy_button,
             actions_button,
-            add_actions_button,
             again_button,
             done_title_row,
             done_group,
@@ -1015,11 +1083,11 @@ impl Recorder {
             full_size: Cell::new(FULL_SIZE),
             started_at: Cell::new(0),
             paused: Cell::new(false),
-            frozen,
             animation_since: Cell::new(None),
             paused_secs: Cell::new(0),
             pause_began: Cell::new(0),
             pause_button,
+            discard_button,
             import_button,
             model_banner,
             model_downloading: Cell::new(false),
@@ -1037,8 +1105,231 @@ impl Recorder {
         });
         recorder.connect_signals(&open_button, &new_button);
         recorder.connect_find(&find_close);
+        recorder.connect_mics();
         recorder.render();
         recorder
+    }
+
+    /// The Inputs row: filled now, and again every time it is opened or
+    /// the window comes to the front, so a microphone plugged in since then
+    /// shows up.
+    fn connect_mics(self: &Rc<Self>) {
+        self.fill_mic_rows();
+        let weak = Rc::downgrade(self);
+        self.window.connect_is_active_notify(move |window| {
+            if let Some(r) = weak.upgrade()
+                && window.is_active()
+                && matches!(r.state.get(), State::Idle | State::Done)
+            {
+                r.fill_mic_rows();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.computer_check.connect_toggled(move |check| {
+            if let Some(r) = weak.upgrade() {
+                settings::save_computer_audio(check.is_active());
+                r.apply_mic_choice();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.mics_row.connect_expanded_notify(move |row| {
+            if let Some(r) = weak.upgrade()
+                && row.is_expanded()
+            {
+                r.fill_mic_rows();
+            }
+        });
+    }
+
+    /// A row with a check box for every microphone there is now, ticked for
+    /// the ones recorded: none, one, or as many as you like. The computer
+    /// audio's row comes last.
+    fn fill_mic_rows(self: &Rc<Self>) {
+        let (present, default) = crate::audio::microphones();
+        let picked = crate::audio::pick_mics(&present, &default, settings::load_mics().as_deref());
+        let same = {
+            let rows = self.mic_rows.borrow();
+            rows.len() == present.len()
+                && rows.iter().zip(&present).all(|(row, mic)| {
+                    row.name == mic.name
+                        && row.label == mic.label
+                        && row.default == (mic.name == default)
+                        && row.check.is_active() == picked.contains(&mic.name)
+                })
+        };
+        // Filled before and nothing changed: left as it is, so an open list does not flicker.
+        if same && self.computer_row.parent().is_some() {
+            return;
+        }
+        for mic in self.mic_rows.borrow_mut().drain(..) {
+            self.mics_row.remove(&mic.row);
+        }
+        if self.computer_row.parent().is_some() {
+            self.mics_row.remove(&self.computer_row);
+        }
+        let mut rows = Vec::new();
+        for mic in &present {
+            let check = gtk::CheckButton::builder()
+                .active(picked.contains(&mic.name))
+                .valign(gtk::Align::Center)
+                .build();
+            let row = adw::ActionRow::builder()
+                .title(&mic.label)
+                .use_markup(false)
+                .activatable_widget(&check)
+                .build();
+            if mic.name == default {
+                row.set_subtitle("System default");
+            }
+            row.add_prefix(&check);
+            let weak = Rc::downgrade(self);
+            check.connect_toggled(move |_| {
+                if let Some(r) = weak.upgrade() {
+                    r.save_mic_choice();
+                }
+            });
+            self.mics_row.add_row(&row);
+            rows.push(MicRow {
+                name: mic.name.clone(),
+                label: mic.label.clone(),
+                default: mic.name == default,
+                row,
+                check,
+            });
+        }
+        *self.mic_rows.borrow_mut() = rows;
+        self.mics_row.add_row(&self.computer_row);
+        self.apply_mic_choice();
+    }
+
+    /// The microphones ticked, in the order of the list.
+    fn chosen_mics(&self) -> Vec<String> {
+        self.mic_rows
+            .borrow()
+            .iter()
+            .filter(|m| m.check.is_active())
+            .map(|m| m.name.clone())
+            .collect()
+    }
+
+    /// What the microphones ticked are called, in the same order.
+    fn chosen_mic_labels(&self) -> Vec<String> {
+        self.mic_rows
+            .borrow()
+            .iter()
+            .filter(|m| m.check.is_active())
+            .map(|m| m.label.clone())
+            .collect()
+    }
+
+    fn save_mic_choice(self: &Rc<Self>) {
+        settings::save_mics(&self.chosen_mics());
+        self.apply_mic_choice();
+    }
+
+    /// Records the inputs ticked, with a meter for each, and says which
+    /// they are. The last one ticked cannot be unticked: something is
+    /// always recorded.
+    fn apply_mic_choice(self: &Rc<Self>) {
+        let chosen = self.chosen_mics();
+        let computer = self.computer_check.is_active();
+        let alone = chosen.len() + usize::from(computer) == 1;
+        let mut labels = Vec::new();
+        for mic in self.mic_rows.borrow().iter() {
+            let on = mic.check.is_active();
+            mic.check.set_sensitive(!(on && alone));
+            if on {
+                labels.push(mic.label.clone());
+            }
+        }
+        self.computer_check.set_sensitive(!(computer && alone));
+        // No microphones listed at all: the default one, whatever it turns out to be.
+        let listed = !self.mic_rows.borrow().is_empty();
+        let meters: Vec<(String, String)> = if listed {
+            chosen.iter().cloned().zip(labels.iter().cloned()).collect()
+        } else {
+            vec![(crate::audio::DEFAULT_MIC.to_owned(), String::new())]
+        };
+        let mut summary = labels;
+        if computer {
+            summary.push("Computer audio".to_owned());
+        }
+        self.mics_row.set_subtitle(&summary.join(" + "));
+        // The sources are shared by all windows: not while one is recording.
+        let busy = self.starting.get()
+            || self
+                .hub
+                .upgrade()
+                .is_some_and(|hub| hub.recording().is_some());
+        if !busy {
+            let devices: Vec<String> = meters.iter().map(|(device, _)| device.clone()).collect();
+            self.mic.set_mics(&devices);
+            self.system
+                .set_input(computer.then_some(crate::audio::COMPUTER_AUDIO));
+            self.show_mic_meters(&meters);
+            self.system_block.set_visible(computer);
+            self.compact_system_meter.set_visible(computer);
+            let wave = compact_wave(self.compact_wave_count());
+            for meter in self.mic_meters.borrow().iter() {
+                meter.compact.set_content_height(wave);
+            }
+            self.compact_system_meter.set_content_height(wave);
+        }
+    }
+
+    /// How many waves the minimized window shows: the inputs that are on.
+    fn compact_wave_count(&self) -> usize {
+        self.mic_meters.borrow().len() + usize::from(self.compact_system_meter.get_visible())
+    }
+
+    /// A meter for each of `mics` (device, label), each in its own colour,
+    /// under the microphone's name; one alone is "You (microphone)" as
+    /// before, with its name beside it.
+    fn show_mic_meters(&self, mics: &[(String, String)]) {
+        let shown: Vec<(String, String)> = self
+            .mic_meters
+            .borrow()
+            .iter()
+            .map(|m| (m.device.clone(), m.label.clone()))
+            .collect();
+        if shown == mics {
+            return;
+        }
+        for meter in self.mic_meters.borrow_mut().drain(..) {
+            self.mic_meters_box.remove(&meter.block);
+            self.compact_waves.remove(&meter.compact);
+        }
+        let mut meters = Vec::new();
+        let mut previous: Option<gtk::DrawingArea> = None;
+        for (i, (device, label)) in mics.iter().enumerate() {
+            let frozen = Frozen::default();
+            let levels = |source: &Source, device: &str| {
+                let (source, device) = (source.clone(), device.to_owned());
+                move || source.levels_of(&device)
+            };
+            let color = MIC_COLORS[i % MIC_COLORS.len()];
+            let area = meter(levels(&self.mic, device), color, 56, &frozen);
+            let compact = meter(levels(&self.mic, device), color, COMPACT_WAVE, &frozen);
+            let block = if mics.len() == 1 {
+                meter_block("You (microphone)", label, &area)
+            } else {
+                meter_block(label, "", &area)
+            };
+            self.mic_meters_box.append(&block);
+            // In order, above the computer audio's wave.
+            self.compact_waves
+                .insert_child_after(&compact, previous.as_ref());
+            previous = Some(compact.clone());
+            meters.push(MicMeter {
+                device: device.clone(),
+                label: label.clone(),
+                block,
+                area,
+                compact,
+                frozen,
+            });
+        }
+        *self.mic_meters.borrow_mut() = meters;
     }
 
     fn connect_find(self: &Rc<Self>, find_close: &gtk::Button) {
@@ -1268,6 +1559,12 @@ impl Recorder {
                 r.toggle_pause();
             }
         });
+        let weak = Rc::downgrade(self);
+        self.discard_button.connect_clicked(move |_| {
+            if let Some(r) = weak.upgrade() {
+                r.confirm_discard();
+            }
+        });
 
         let weak = Rc::downgrade(self);
         self.compact_action.connect_activate(move |_, _| {
@@ -1429,6 +1726,7 @@ impl Recorder {
                         r.started_at.get(),
                         r.selected_format(),
                         r.selected_language(),
+                        None,
                     );
                 }
                 r.shared.lock().unwrap().title = row.text().to_string();
@@ -1483,12 +1781,31 @@ impl Recorder {
                 r.refresh_actions();
             }
         });
-        self.add_actions_button.connect_clicked(|_| {
-            let _ = gio::AppInfo::launch_default_for_uri(
-                crate::actions::DOCS,
-                None::<&gio::AppLaunchContext>,
-            );
-        });
+        if let Some(action) = self.window.lookup_action("add-actions") {
+            action
+                .downcast::<gio::SimpleAction>()
+                .expect("add-actions is a SimpleAction")
+                .connect_activate(|_, _| {
+                    let _ = gio::AppInfo::launch_default_for_uri(
+                        crate::actions::DOCS,
+                        None::<&gio::AppLaunchContext>,
+                    );
+                });
+        }
+        if let Some(action) = self.window.lookup_action("copy-path") {
+            let weak = Rc::downgrade(self);
+            action
+                .downcast::<gio::SimpleAction>()
+                .expect("copy-path is a SimpleAction")
+                .connect_activate(move |_, _| {
+                    let Some(r) = weak.upgrade() else { return };
+                    let Some(dir) = r.result_dir.borrow().clone() else {
+                        return;
+                    };
+                    r.window.clipboard().set_text(&dir.to_string_lossy());
+                    r.toast("Path copied to clipboard");
+                });
+        }
         if let Some(action) = self.window.lookup_action("run-action") {
             let weak = Rc::downgrade(self);
             action
@@ -1612,9 +1929,17 @@ impl Recorder {
             Some(r) => {
                 if r.window.is_visible() {
                     if r.compact.get() {
-                        r.compact_meters.iter().for_each(|m| m.queue_draw());
+                        r.compact_system_meter.queue_draw();
+                        r.mic_meters
+                            .borrow()
+                            .iter()
+                            .for_each(|m| m.compact.queue_draw());
                     } else if r.layout.visible_child_name().as_deref() == Some("record") {
-                        r.meters.iter().for_each(|m| m.queue_draw());
+                        r.system_meter.queue_draw();
+                        r.mic_meters
+                            .borrow()
+                            .iter()
+                            .for_each(|m| m.area.queue_draw());
                     }
                 }
                 glib::ControlFlow::Continue
@@ -1632,21 +1957,28 @@ impl Recorder {
         });
     }
 
-    /// The Actions menu from config.toml, and the button only when there are any.
+    /// The Actions menu: copying the meeting folder's path, then your own
+    /// actions from config.toml, or how to add them when there are none.
     fn refresh_actions(&self) {
         let actions = crate::actions::load();
         let menu = gio::Menu::new();
+        let meeting = gio::Menu::new();
+        meeting.append(Some("Copy path to clipboard"), Some("win.copy-path"));
+        menu.append_section(None, &meeting);
+        let yours = gio::Menu::new();
         for (index, action) in actions.iter().enumerate() {
             let item = gio::MenuItem::new(Some(&action.name), None);
             item.set_action_and_target_value(
                 Some("win.run-action"),
                 Some(&(index as i32).to_variant()),
             );
-            menu.append_item(&item);
+            yours.append_item(&item);
         }
+        if actions.is_empty() {
+            yours.append(Some("Add actions…"), Some("win.add-actions"));
+        }
+        menu.append_section(None, &yours);
         self.actions_button.set_menu_model(Some(&menu));
-        self.actions_button.set_visible(!actions.is_empty());
-        self.add_actions_button.set_visible(actions.is_empty());
     }
 
     /// Runs one of your actions on this meeting from the menu.
@@ -1966,6 +2298,8 @@ impl Recorder {
         );
         // A recording keeps its camera; it can be switched off, not swapped.
         self.camera_row.set_sensitive(matches!(state, State::Idle | State::Done));
+        // And its microphones.
+        self.mics_row.set_sensitive(matches!(state, State::Idle | State::Done));
         self.dot.set_visible(recording);
         self.compact_button.set_visible(recording);
         self.find_button.set_visible(state == State::Done);
@@ -1980,6 +2314,8 @@ impl Recorder {
         self.button.remove_css_class("suggested-action");
         self.button.remove_css_class("destructive-action");
         self.pause_button.set_visible(recording);
+        let discard = recording && self.paused.get() && !self.starting.get();
+        self.show_discard(discard);
         self.import_button.set_visible(state == State::Idle);
         self.pause_button
             .set_label(if self.paused.get() { "Resume" } else { "Pause" });
@@ -2101,16 +2437,17 @@ impl Recorder {
         }
         self.compact.set(compact);
         let size = if compact {
+            let small = compact_size(self.compact_wave_count());
             let (w, h) = (self.window.width(), self.window.height());
-            if w > COMPACT_SIZE.0 && h > COMPACT_SIZE.1 {
+            if w > small.0 && h > small.1 {
                 self.full_size.set((w, h));
             }
             self.layout.set_visible_child_name("compact");
             self.arrange_notes();
             self.view.set_reveal_top_bars(false);
             // libadwaita keeps every window at least 360x200 unless told otherwise.
-            self.window.set_size_request(COMPACT_SIZE.0, COMPACT_SIZE.1);
-            COMPACT_SIZE
+            self.window.set_size_request(small.0, small.1);
+            small
         } else {
             self.view.set_reveal_top_bars(true);
             self.show_page();
@@ -2154,6 +2491,8 @@ impl Recorder {
         // Resuming: with the camera on, the audio waits for its first frame again.
         self.webcam.resume();
         self.starting.set(true);
+        // Not to be thrown away while it comes back.
+        self.show_discard(false);
         let this = self.clone();
         glib::spawn_future_local(async move {
             this.webcam.first_frame(Duration::from_secs(3)).await;
@@ -2180,12 +2519,14 @@ impl Recorder {
     }
 
     fn freeze_meters(&self, frozen: bool) {
-        for (cell, source) in self.frozen.iter().zip([&self.mic, &self.system]) {
-            *cell.borrow_mut() = frozen.then(|| source.levels());
+        *self.system_frozen.borrow_mut() = frozen.then(|| self.system.levels());
+        for meter in self.mic_meters.borrow().iter() {
+            *meter.frozen.borrow_mut() = frozen.then(|| self.mic.levels_of(&meter.device));
+            meter.area.queue_draw();
+            meter.compact.queue_draw();
         }
-        for meter in self.meters.iter().chain(self.compact_meters.iter()) {
-            meter.queue_draw();
-        }
+        self.system_meter.queue_draw();
+        self.compact_system_meter.queue_draw();
     }
 
     /// Asks for the language and the number of speakers, then imports.
@@ -2585,6 +2926,7 @@ impl Recorder {
             started_at,
             self.selected_format(),
             self.selected_language(),
+            Some(&self.chosen_mic_labels()),
         );
         *self.staging.borrow_mut() = Some(staging);
         *self.result_dir.borrow_mut() = None;
@@ -2631,15 +2973,9 @@ impl Recorder {
         glib::spawn_future_local(async move {
             let (audio_out, audio_staging) = (out.clone(), staging.clone());
             let saved = gio::spawn_blocking(move || {
-                let _ = std::fs::create_dir_all(&audio_out);
-                let (mic, system) = (
-                    audio_staging.join("mic.raw"),
-                    audio_staging.join("system.raw"),
-                );
-                let audio = export_audio(&mic, &system, &audio_out, format);
-                let tracks = export_tracks(&mic, &system, &audio_out);
+                let saved = save_audio(&audio_staging, &audio_out, format);
                 crate::webcam::export(&audio_staging, &audio_out, webcam);
-                (audio, tracks)
+                saved
             })
             .await
             .unwrap_or((false, false));
@@ -3000,18 +3336,22 @@ impl Recorder {
     /// Fills the done page from transcript.md: the meta line and the readable transcript.
     fn show_transcript(self: &Rc<Self>, markdown: Option<&str>, problem: Option<&str>) {
         let ok = problem.is_none() && markdown.is_some();
-        self.done_heading.set_label(if ok {
-            "Transcript ready"
-        } else {
-            "Meeting saved"
-        });
-        self.done_icon.set_icon_name(Some(if ok {
-            "object-select-symbolic"
-        } else {
-            "dialog-warning-symbolic"
-        }));
+        // A heading and an icon only when something went wrong; a transcript
+        // that is there speaks for itself.
+        self.done_heading.set_label("Meeting saved");
+        self.done_heading.set_visible(!ok);
+        self.done_icon
+            .set_icon_name(Some("dialog-warning-symbolic"));
+        self.done_icon.set_visible(!ok);
         self.copy_button.set_sensitive(markdown.is_some());
-        self.actions_button.set_sensitive(markdown.is_some());
+        // Your actions work on the transcript; the path is there without one.
+        if let Some(action) = self
+            .window
+            .lookup_action("run-action")
+            .and_then(|a| a.downcast::<gio::SimpleAction>().ok())
+        {
+            action.set_enabled(markdown.is_some());
+        }
         self.refresh_actions();
 
         while let Some(row) = self.transcript_list.row_at_index(0) {
@@ -3952,6 +4292,70 @@ impl Recorder {
         self.window.set_visible(false);
     }
 
+    /// The discard button, with the buttons in its row closer together so the
+    /// three of them do not make the window wider.
+    fn show_discard(&self, show: bool) {
+        self.discard_button.set_visible(show);
+        if let Some(row) = self.discard_button.parent() {
+            if show {
+                row.add_css_class("tight");
+            } else {
+                row.remove_css_class("tight");
+            }
+        }
+    }
+
+    /// Asks before throwing the paused recording away.
+    fn confirm_discard(self: &Rc<Self>) {
+        let dialog = adw::AlertDialog::new(
+            Some("Discard this recording?"),
+            Some(
+                "Everything recorded so far is thrown away, the camera too when it was on. \
+                 Nothing is saved, and you can start again.",
+            ),
+        );
+        dialog.add_response("keep", "Keep recording");
+        dialog.add_response("discard", "Discard");
+        dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("keep"));
+        dialog.set_close_response("keep");
+        let this = self.clone();
+        dialog.connect_response(None, move |_, response| {
+            if response == "discard" {
+                this.discard();
+            }
+        });
+        dialog.present(Some(&self.window));
+    }
+
+    /// Throws the recording away: the raw audio and the camera's parts go, no
+    /// meeting folder is made, and the window is ready for a new recording.
+    fn discard(self: &Rc<Self>) {
+        if self.state.get() != State::Recording || self.starting.get() {
+            return;
+        }
+        self.mic.stop_recording();
+        self.system.stop_recording();
+        let webcam = self.webcam.end();
+        let staging = self.staging.borrow_mut().take();
+        gio::spawn_blocking(move || {
+            crate::webcam::discard(webcam);
+            if let Some(staging) = staging {
+                let _ = std::fs::remove_dir_all(staging);
+            }
+        });
+        self.paused.set(false);
+        self.paused_secs.set(0);
+        self.pause_began.set(0);
+        self.freeze_meters(false);
+        self.set_compact(false);
+        self.timer.set_label("00:00");
+        self.compact_timer.set_label("00:00");
+        self.set_state(State::Idle);
+        self.update_preview();
+        self.toast("Recording discarded");
+    }
+
     fn confirm_close_recording(self: &Rc<Self>) {
         let dialog = adw::AlertDialog::new(
             Some("Still recording"),
@@ -4330,20 +4734,68 @@ struct RecordingNote {
     language: String,
 }
 
+/// Saves the raw tracks of a recording in `staging` into the meeting folder
+/// `out` in `format`, and the copy in `.tracks`. True for each of the two
+/// when it was written; only then may the raw tracks go.
+fn save_audio(staging: &std::path::Path, out: &std::path::Path, format: Format) -> (bool, bool) {
+    let _ = std::fs::create_dir_all(out);
+    let (mic, system) = (staging.join("mic.raw"), staging.join("system.raw"));
+    // Saved as separate files: every microphone on its own too, kept before
+    // they are mixed. When that fails they are not mixed either, since mixing
+    // removes them, and the raw tracks stay (the recording counts as not saved).
+    let each = match format {
+        Format::Separate => crate::audio::keep_each_track(&mic).map_err(|e| {
+            eprintln!("{APP_NAME}: keeping each microphone: {e}");
+        }),
+        _ => Ok(Vec::new()),
+    };
+    // More than one microphone: from here on they are one track.
+    if each.is_ok()
+        && let Err(e) = crate::audio::mix_extra_tracks(&mic)
+    {
+        eprintln!("{APP_NAME}: mixing the microphones: {e}");
+    }
+    let labels = recorded_mic_labels(staging);
+    let exported = export_audio(&mic, &system, out, format);
+    let audio = exported && each.is_ok_and(|each| crate::export::export_mics(&each, &labels, out));
+    (audio, export_tracks(&mic, &system, out))
+}
+
+/// `mics` are the names of the microphones recorded, in recording order; None
+/// keeps the ones the note already has.
 fn write_recording_note(
     staging: &std::path::Path,
     title: &str,
     started_at: i64,
     format: Format,
     language: &str,
+    mics: Option<&[String]>,
 ) {
+    let mics = mics.map_or_else(|| recorded_mic_labels(staging), <[String]>::to_vec);
     let note = serde_json::json!({
         "title": title,
         "started_at": started_at,
         "format": format.key(),
         "language": language,
+        "mics": mics,
     });
     let _ = std::fs::write(staging.join("recording.json"), note.to_string());
+}
+
+/// The names of the microphones a recording in `staging` was made with, in
+/// recording order, as its note has them. Empty when it does not say.
+fn recorded_mic_labels(staging: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(staging.join("recording.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| {
+            value["mics"].as_array().map(|mics| {
+                mics.iter()
+                    .map(|m| m.as_str().unwrap_or_default().to_owned())
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
 }
 
 fn read_recording_note(staging: &std::path::Path) -> Option<RecordingNote> {
@@ -4446,6 +4898,7 @@ fn load_css() {
          .transcript-editor { background: alpha(currentColor, 0.06); border-radius: 6px; padding: 4px 6px; }
          .transcript-editor text { background: transparent; }
          .done-icon { color: @accent_color; }
+         .tight > button.pill { padding-left: 22px; padding-right: 22px; }
          .player { padding: 6px 14px 6px 6px; }
          .notes { background: @window_bg_color; border-left: 1px solid alpha(currentColor, 0.1); }
          .notes-toggle { min-height: 24px; min-width: 24px; padding: 0 6px; border-radius: 6px;
@@ -4500,12 +4953,57 @@ fn format_elapsed(secs: i64) -> String {
     }
 }
 
+/// One microphone in the Microphones row, ticked when it is recorded.
+struct MicRow {
+    name: String,
+    label: String,
+    /// The system's default microphone.
+    default: bool,
+    row: adw::ActionRow,
+    check: gtk::CheckButton,
+}
+
+/// The meter of one microphone recorded.
+struct MicMeter {
+    device: String,
+    label: String,
+    block: gtk::Box,
+    area: gtk::DrawingArea,
+    /// Its wave in the minimized window.
+    compact: gtk::DrawingArea,
+    /// Shared by both: the levels while paused.
+    frozen: Frozen,
+}
+
+/// How high each wave in the minimized window is, with `waves` of them.
+fn compact_wave(waves: usize) -> i32 {
+    if waves <= 2 {
+        COMPACT_WAVE
+    } else {
+        COMPACT_WAVE_MANY
+    }
+}
+
+/// The minimized window with `waves` waves: as small as ever up to three,
+/// then higher for each one more (the strip has 10 px above and below).
+fn compact_size(waves: usize) -> (i32, i32) {
+    let n = waves.max(1) as i32;
+    let needed = 20 + n * compact_wave(waves) + (n - 1) * 4;
+    (COMPACT_SIZE.0, COMPACT_SIZE.1.max(needed))
+}
+
 /// What a meter shows while the recording is paused: the levels at the
 /// moment of pausing, dimmed and still.
 type Frozen = Rc<RefCell<Option<Vec<f32>>>>;
 
+/// A source's levels, for a meter.
+fn levels_from(source: &Source) -> impl Fn() -> Vec<f32> + 'static {
+    let source = source.clone();
+    move || source.levels()
+}
+
 fn meter(
-    source: &Source,
+    levels: impl Fn() -> Vec<f32> + 'static,
     (key, fallback): (&'static str, (f64, f64, f64)),
     height: i32,
     frozen: &Frozen,
@@ -4514,13 +5012,12 @@ fn meter(
         .content_height(height)
         .hexpand(true)
         .build();
-    let source = source.clone();
     let frozen = frozen.clone();
     area.set_draw_func(move |area, cr, width, height| {
         let (r, g, b) = crate::theme::color(key, fallback);
         let (width, height) = (f64::from(width), f64::from(height));
         let paused = frozen.borrow().is_some();
-        let levels = frozen.borrow().clone().unwrap_or_else(|| source.levels());
+        let levels = frozen.borrow().clone().unwrap_or_else(&levels);
         let dim = if paused { 0.3 } else { 1.0 };
         let mid = height / 2.0;
         let step = width / HISTORY as f64;
@@ -4560,18 +5057,32 @@ fn meter(
     area
 }
 
-fn meter_block(name: &str, meter: &gtk::DrawingArea) -> gtk::Box {
+/// A meter under its `name`, with `detail` after the name when there is one.
+fn meter_block(name: &str, detail: &str, meter: &gtk::DrawingArea) -> gtk::Box {
     let block = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(6)
         .build();
-    block.append(
+    let heading = gtk::Box::builder().spacing(8).build();
+    heading.append(
         &gtk::Label::builder()
             .label(name)
             .xalign(0.0)
             .css_classes(["heading"])
             .build(),
     );
+    if !detail.is_empty() {
+        heading.append(
+            &gtk::Label::builder()
+                .label(detail)
+                .xalign(0.0)
+                .hexpand(true)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .css_classes(["dim-label"])
+                .build(),
+        );
+    }
+    block.append(&heading);
     block.append(
         &gtk::Frame::builder()
             .child(meter)
@@ -4583,7 +5094,80 @@ fn meter_block(name: &str, meter: &gtk::DrawingArea) -> gtk::Box {
 
 #[cfg(test)]
 mod tests {
-    use super::{State, keeps_awake, pick_window};
+    use super::{
+        COMPACT_SIZE, Format, State, compact_size, compact_wave, keeps_awake, pick_window,
+        save_audio, write_recording_note,
+    };
+
+    #[test]
+    fn the_minimized_window_fits_a_wave_for_every_input() {
+        // One microphone and the computer audio, as it always was.
+        assert_eq!(compact_size(2), COMPACT_SIZE);
+        assert_eq!(compact_wave(2), 26);
+        // Two microphones and the computer audio still fit; four make it grow.
+        assert_eq!(compact_size(3), COMPACT_SIZE);
+        for waves in 3..=6 {
+            let n = waves as i32;
+            let needed = 20 + n * compact_wave(waves) + (n - 1) * 4;
+            assert!(compact_size(waves).1 >= needed, "{waves} waves do not fit");
+        }
+        assert!(compact_size(4).1 > COMPACT_SIZE.1);
+    }
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    /// A raw track as the recorder writes it (s16le, 48 kHz, two channels):
+    /// a tone, `secs` long.
+    fn raw_tone(hz: f64, secs: f64) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for i in 0..(48_000.0 * secs) as usize {
+            let v =
+                (0.2 * (i as f64 * hz * std::f64::consts::TAU / 48_000.0).sin() * 32767.0) as i16;
+            bytes.extend_from_slice(&v.to_le_bytes());
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn separate_files_save_every_microphone_on_its_own_next_to_the_mix() {
+        let root = std::env::temp_dir().join(format!("omr-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for format in [Format::Separate, Format::Mono] {
+            let staging = root.join(format!("staging-{}", format.key()));
+            let out = root.join(format!("out-{}", format.key()));
+            std::fs::create_dir_all(&staging).unwrap();
+            let (desk, lavalier) = (raw_tone(200.0, 1.0), raw_tone(500.0, 1.0));
+            std::fs::write(staging.join("mic.raw"), &desk).unwrap();
+            std::fs::write(staging.join("mic-2.raw"), &lavalier).unwrap();
+            std::fs::write(staging.join("system.raw"), raw_tone(800.0, 1.0)).unwrap();
+            let mics = ["Desk mic".to_owned(), "Lavalier".to_owned()];
+            write_recording_note(&staging, "Podcast", 0, format, "nl", Some(&mics));
+            // Renaming the meeting while it records keeps the microphones' names.
+            write_recording_note(&staging, "Podcast 2", 0, format, "nl", None);
+            assert_eq!(save_audio(&staging, &out, format), (true, true));
+            assert!(!staging.join("mic-2.raw").exists());
+            let mics_dir = out.join(crate::export::MICS_DIR);
+            if format == Format::Separate {
+                assert!(out.join("mic.ogg").is_file() && out.join("computer.ogg").is_file());
+                let decode = |path: PathBuf| {
+                    let out = Command::new("ffmpeg")
+                        .args(["-v", "error", "-i"])
+                        .arg(path)
+                        .args(["-f", "s16le", "-"])
+                        .output()
+                        .unwrap();
+                    out.stdout
+                };
+                assert!(decode(mics_dir.join("1 Desk mic.flac")) == desk);
+                assert!(decode(mics_dir.join("2 Lavalier.flac")) == lavalier);
+            } else {
+                assert!(out.join("audio.ogg").is_file());
+                assert!(!mics_dir.exists());
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn the_machine_stays_awake_only_while_the_meeting_is_processed() {

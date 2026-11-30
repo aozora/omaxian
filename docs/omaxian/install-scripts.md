@@ -148,6 +148,22 @@ line (a truncated download executes nothing), refreshes apt before installing
 
 ---
 
+## `omaxian-plugins.sh` (TUI)
+
+Run as your login user, from the checkout, after Omaxian is installed. Nothing
+new is preselected, and each action asks for confirmation.
+
+- **Install** lists the `community-plugins/` ports, with installed ones shown
+  checked. For the newly checked ones it shows apt and manual dependencies, then
+  runs `scripts/install-community-plugins.sh` on the terminal. Unchecking an
+  installed plugin removes nothing.
+- **Remove** lists everything in `~/.config/omarchy/plugins/`, including plugins
+  added from elsewhere, and runs `omarchy-plugin-remove` for each choice: a
+  symlink is unlinked, a git checkout is deleted, any other folder is moved to
+  a hidden backup. It needs the running desktop. apt packages are kept.
+- It does not update installed plugins or manage community apps.
+- Output is appended to `~/.cache/omaxian/plugins-<timestamp>.log`.
+
 ## `setup.sh` (system)
 
 ```sh

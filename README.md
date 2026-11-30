@@ -112,6 +112,8 @@ sudo ./scripts/setup.sh          # packages, fonts, session D-Bus
 `setup.sh` flags: `--minimal`, `--optional`, `--deploy` (then install + deploy
 as `$SUDO_USER`). Full roles:
 [`docs/omaxian/install-scripts.md`](docs/omaxian/install-scripts.md).
+To add or remove plugins on an installed desktop, run `./omaxian-plugins.sh`.
+
 Community plugins / apps outside the TUI:
 [`community-plugins/README.md`](community-plugins/README.md),
 [`community-apps/README.md`](community-apps/README.md).
@@ -366,6 +368,7 @@ README (or Menu → Setup → Plugins).
 | [Voxtype Aura](community-plugins/io.github.adamcbrewer.voxtype-aura/) | Voxtype dictation overlay |
 | [Calculator](community-plugins/io.github.canclini.calculator/) | Spotlight-style quick calculator |
 | [Bose QC Ultra](community-plugins/io.github.borferkic.bose/) | Bose headphone battery, modes, ANC and EQ |
+| [Chezmoi Hound](community-plugins/io.github.dadofsambonzuki.chezmoi-hound/) | chezmoi dotfile drift count with commit, push and apply actions |
 
 Details, upstream links, and install steps:
 [`community-plugins/README.md`](community-plugins/README.md).

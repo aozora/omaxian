@@ -4,7 +4,7 @@
   // (empty submenus hide themselves). Actions are rewired to i3/elogind/X11.
 
   // Root
-  "apps": {"icon": "󰀻", "label": "Apps", "aliases": ["app", "applications"], "provider": "apps"},
+  "apps": {"icon": "󰀻", "label": "Apps", "aliases": ["app", "applications"], "provider": "apps", "action": "omarchy-shell shell summon omarchy.app-grid '{}'"},
   "learn": {"icon": "󰧑", "label": "Learn"},
   "trigger": {"icon": "󱓞", "label": "Trigger"},
   "style": {"icon": "", "label": "Style"},
