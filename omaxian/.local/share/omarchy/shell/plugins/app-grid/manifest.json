@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "omarchy.app-grid",
+  "name": "App grid",
+  "version": "1.0.0",
+  "author": "Omarchy",
+  "description": "Search and launch apps from a grid",
+  "kinds": [
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "AppGrid.qml"
+  }
+}
