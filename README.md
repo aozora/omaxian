@@ -366,6 +366,7 @@ README (or Menu → Setup → Plugins).
 | [Voxtype Aura](community-plugins/io.github.adamcbrewer.voxtype-aura/) | Voxtype dictation overlay |
 | [Calculator](community-plugins/io.github.canclini.calculator/) | Spotlight-style quick calculator |
 | [Bose QC Ultra](community-plugins/io.github.borferkic.bose/) | Bose headphone battery, modes, ANC and EQ |
+| [Chezmoi Hound](community-plugins/io.github.dadofsambonzuki.chezmoi-hound/) | chezmoi dotfile drift count with commit, push and apply actions |
 
 Details, upstream links, and install steps:
 [`community-plugins/README.md`](community-plugins/README.md).
