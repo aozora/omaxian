@@ -112,6 +112,8 @@ sudo ./scripts/setup.sh          # packages, fonts, session D-Bus
 `setup.sh` flags: `--minimal`, `--optional`, `--deploy` (then install + deploy
 as `$SUDO_USER`). Full roles:
 [`docs/omaxian/install-scripts.md`](docs/omaxian/install-scripts.md).
+To add or remove plugins on an installed desktop, run `./omaxian-plugins.sh`.
+
 Community plugins / apps outside the TUI:
 [`community-plugins/README.md`](community-plugins/README.md),
 [`community-apps/README.md`](community-apps/README.md).

@@ -14,6 +14,9 @@ Omaxian has no ISO and no `install/` leaf tree. Layout:
 
 - `omaxian-install.sh` — whiptail TUI one-shot (login user; sudo for apt).
 - `bootstrap.sh` — `curl | bash` clone + hand-off to `omaxian-install.sh`.
+- `omaxian-plugins.sh` — whiptail TUI for an installed desktop: add ports via
+  `scripts/install-community-plugins.sh`, remove via `omarchy-plugin-remove`.
+- `scripts/lib/tui.sh` — whiptail helpers and plugin dialogs shared by both TUIs.
 - Root `setup.sh` / `install.sh` / `deploy.sh` — thin shims → `scripts/*`.
 - `scripts/setup.sh` (root via sudo) — apt packages, fonts, session D-Bus
   (`use-session-dbus` in `/etc/X11/Xsession.options`), and a pinned clone of

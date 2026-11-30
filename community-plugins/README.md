@@ -113,7 +113,9 @@ Plugins run unsandboxed inside `omarchy-shell`. Review the tree before enabling.
 ### Via the TUI / helper (from this repo)
 
 During `./omaxian-install.sh`, accept the community-plugins step and pick ports.
-Or from an existing desktop:
+Later, on an installed desktop, `./omaxian-plugins.sh` opens a TUI that
+installs ports you do not have yet (installed ones show as checked) and removes
+installed plugins. The same install step without the TUI:
 
 ```bash
 ./scripts/install-community-plugins.sh --list
