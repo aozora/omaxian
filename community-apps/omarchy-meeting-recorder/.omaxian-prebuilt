@@ -1,8 +1,8 @@
 # Pre-built binary for install.sh (see community-apps/lib/prebuilt.sh).
 # Written by .github/workflows/community-apps.yml — do not edit by hand.
-url=https://github.com/aozora/omaxian/releases/download/apps-aa86863/omarchy-meeting-recorder-aa86863-x86_64-linux.tar.gz
-sha256=771160cb6fc5813c5215e075f0717771e278ee602cf2666a08557f53f1a8e644
-tree=aa868631238234b325f941b57827b057a06a367b
-src=ff8b63fa1b6458e049ba1dc98df89d85af989caf464d218f1dffbc8b7ece83bc
-bin=omarchy-meeting-recorder-aa86863-x86_64-linux/omarchy-meeting-recorder
+url=https://github.com/aozora/omaxian/releases/download/apps-71581d4/omarchy-meeting-recorder-71581d4-x86_64-linux.tar.gz
+sha256=b1fc0bb6863db18de5822f8228ca46d2390b19e295ff423dfe11c6178b9b4f56
+tree=71581d41c42f5440d582c6ae003e8bc69c937e6f
+src=15ad29949800417e5ee2bd2582439dcaacfc4034340bcfaba142aac67213ef37
+bin=omarchy-meeting-recorder-71581d4-x86_64-linux/omarchy-meeting-recorder
 arch=x86_64
