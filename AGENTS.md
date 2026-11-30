@@ -80,6 +80,9 @@ Keep `# omarchy:group=` / `# omarchy:summary=` metadata on new commands consiste
 - Commit messages should be succinct and describe the change being made.
 - Do not commit `omarchy-quattro/` (gitignored). Do not vendor upstream.
 
+# Versioning
+- automatically update the file `version` when releasing a new stable version. 
+
 # Helper Commands
 
 Use these instead of raw shell commands where they exist:
@@ -109,22 +112,22 @@ Commands that `scripts/setup.sh` installs as required are runtime invariants on 
 
 # Config Structure
 
-| Tree | Role |
-|------|------|
-| `omaxian/.config/` | Default user configs deployed to `~/.config/` (i3, omarchy, picom, dunst, …) |
-| `omaxian/.local/share/omarchy/bin/` | Ported `omarchy-*` commands |
-| `omaxian/.local/share/omarchy/shell/` | Quickshell desktop |
-| `omaxian/.local/share/omarchy/shell.json` | Stock bar/plugins defaults (`$OMARCHY_PATH/shell.json`) |
-| `omaxian/.local/share/omarchy/default/` | Port overlays (menu JSONC, agent skills) on top of upstream `default/` |
-| `community-plugins/` | Optional third-party plugin ports (not deployed; install into `~/.config/omarchy/plugins/`) |
-| `community-apps/` | Optional standalone app ports (not deployed; each app’s `install.sh`) |
-| `~/.config/omarchy/shell.json` | User shell layout (Settings); seeded once by `scripts/deploy.sh` |
-| `~/.config/omarchy/plugins/` | User-installed / community shell plugins |
-| `~/.config/omarchy/keyboard.json` | XKB layouts (Settings → Keyboard); seeded once by `deploy.sh` from `/etc/default/keyboard`; applied by `omarchy-keyboard-apply` |
-| `~/.local/share/omarchy/themes/` | Stock themes, seeded from upstream by `scripts/install.sh` |
-| `~/.config/omarchy/themes/` | User theme overlays only |
-| `~/.config/omarchy/themed/*.tpl` | User template overrides (`{{ variable }}` placeholders) |
-| `~/.local/state/omarchy/current/theme/` | Active theme (written by `omarchy-theme-set`) |
+| Tree                                      | Role                                                                                                                            |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `omaxian/.config/`                        | Default user configs deployed to `~/.config/` (i3, omarchy, picom, dunst, …)                                                    |
+| `omaxian/.local/share/omarchy/bin/`       | Ported `omarchy-*` commands                                                                                                     |
+| `omaxian/.local/share/omarchy/shell/`     | Quickshell desktop                                                                                                              |
+| `omaxian/.local/share/omarchy/shell.json` | Stock bar/plugins defaults (`$OMARCHY_PATH/shell.json`)                                                                         |
+| `omaxian/.local/share/omarchy/default/`   | Port overlays (menu JSONC, agent skills) on top of upstream `default/`                                                          |
+| `community-plugins/`                      | Optional third-party plugin ports (not deployed; install into `~/.config/omarchy/plugins/`)                                     |
+| `community-apps/`                         | Optional standalone app ports (not deployed; each app’s `install.sh`)                                                           |
+| `~/.config/omarchy/shell.json`            | User shell layout (Settings); seeded once by `scripts/deploy.sh`                                                                |
+| `~/.config/omarchy/plugins/`              | User-installed / community shell plugins                                                                                        |
+| `~/.config/omarchy/keyboard.json`         | XKB layouts (Settings → Keyboard); seeded once by `deploy.sh` from `/etc/default/keyboard`; applied by `omarchy-keyboard-apply` |
+| `~/.local/share/omarchy/themes/`          | Stock themes, seeded from upstream by `scripts/install.sh`                                                                      |
+| `~/.config/omarchy/themes/`               | User theme overlays only                                                                                                        |
+| `~/.config/omarchy/themed/*.tpl`          | User template overrides (`{{ variable }}` placeholders)                                                                         |
+| `~/.local/state/omarchy/current/theme/`   | Active theme (written by `omarchy-theme-set`)                                                                                   |
 
 # Tests
 
