@@ -99,6 +99,7 @@ needs:
 | [`mirecad.omakeepick`](mirecad.omakeepick/) | `mirecad.omakeepick` | [omakeepick](https://github.com/mirecad/omakeepick) — KeePass picker + Rust daemon; `xclip`/`xdotool`, PopupWindow overlay (no layer-shell) | Ported |
 | [`akshar.radio-atlas`](akshar.radio-atlas/) | `akshar.radio-atlas` | [omarchy-radio-atlas](https://github.com/AksharP5/omarchy-radio-atlas) — world radio globe + mpv/MPRIS; I3 sizing, `xclip`, pulse/pipewire AO | Ported |
 | [`io.github.borferkic.bose`](io.github.borferkic.bose/) | `io.github.borferkic.bose` | [bose-omarchy](https://github.com/borferkic/bose-omarchy) — Bose QC Ultra battery/modes/EQ over BMAP RFCOMM; unmodified, `python3` + `bluez` | Ported |
+| [`io.github.dadofsambonzuki.chezmoi-hound`](io.github.dadofsambonzuki.chezmoi-hound/) | `io.github.dadofsambonzuki.chezmoi-hound` | [chezmoi-hound](https://github.com/dadofsambonzuki/chezmoi-hound) — chezmoi drift count and actions; Debian sandbox paths for AI suggestions, `chezmoi` / `bubblewrap` | Ported |
 
 ## Install (opt-in)
 
