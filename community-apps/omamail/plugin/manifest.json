@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "omamail",
+  "name": "Omamail",
+  "version": "0.14.4",
+  "author": "huacnlee",
+  "license": "MIT",
+  "homepage": "https://huacnlee.github.io/omamail/",
+  "description": "Opens the Omamail app (community-apps/omamail), or its install notes when it is missing.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "activation": "on-demand",
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Omamail",
+    "description": "Opens the Omamail app, or its install notes when it is missing.",
+    "category": "Communication",
+    "aliases": [
+      "mail",
+      "email",
+      "inbox"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {},
+    "schema": []
+  }
+}

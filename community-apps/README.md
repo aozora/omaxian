@@ -69,6 +69,7 @@ Who builds them:
 | App | Binary |
 | --- | ------ |
 | disktree | None at present: upstream has published no binary for the pinned version, so it builds from source. A future upstream release is pinned by hand |
+| omamail | Upstream's release binary, pinned by version and sha256 in its `install.sh`; no source build |
 | Every other app | `.github/workflows/community-apps.yml`: builds in `debian:trixie`, checks the binary on a clean trixie with only `apt` (libraries resolve; Qt apps also start headless with their QML loaded, which catches QML written for a newer Qt), publishes release `apps-<sha7>`, and opens a PR that rewrites `.omaxian-prebuilt` |
 
 Until that PR lands for an app, its `install.sh` builds from source. Tag a
@@ -99,6 +100,7 @@ Plan and rationale:
 | [`flowtunes`](flowtunes/) | Flowtunes (Qt Quick endless music; needs omarchy-local-ai) | [omacom/flowtunes](https://github.com/omacom/flowtunes) `0.4.0` (`83dc86f`) | Ported. Pre-built binary from CI |
 | [`fantasi`](fantasi/) | Fantasi (Qt Quick image, video and music maker; needs omarchy-local-ai) | [omacom/fantasi](https://github.com/omacom/fantasi) `0.3.1` (`fc71dbd`) | Ported (only the music model has been run). Pre-built binary from CI |
 | [`omareel`](omareel/) | Omareel (Qt Quick + Rust screen recorder and editor) | [omacom/omareel](https://github.com/omacom/omareel) `0.5.0` (`006ce2d`) | Ported (X11 recording through Flatpak gpu-screen-recorder; overlays cannot be kept out of the capture) |
+| [`omamail`](omamail/) | Omamail (NSH mail and calendar; upstream binary) | [huacnlee/omamail](https://github.com/huacnlee/omamail) `0.14.4` (`b7d0566`) | Ported (installs upstream's release; small bar widget). Replaces the plugin port |
 
 ## Install
 

@@ -3,7 +3,7 @@
 # omarchy:summary=Update installed shell plugins (git pull, or --from a local tree)
 # omarchy:group=plugin
 # omarchy:args=[id] [--from <dir>] [--yes]
-# omarchy:examples=omarchy-plugin-update | omarchy-plugin-update omamail --from ./community-plugins/omamail
+# omarchy:examples=omarchy-plugin-update | omarchy-plugin-update jankeesvw.nag --from ./community-plugins/jankeesvw.nag
 
 set -euo pipefail
 
