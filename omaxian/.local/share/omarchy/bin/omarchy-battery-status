@@ -104,6 +104,22 @@ if [[ $ac_online == "true" && -n $threshold_end ]]; then
   fi
 fi
 
+# Full charge against the design capacity, as the power panel's battery health.
+compute_health() {
+  local full=$1 design=$2 cap=$3
+  awk -v full="$full" -v design="$design" -v cap="$cap" 'BEGIN {
+    pct = -1
+    if (full + 0 > 0 && design + 0 > 0) {
+      pct = (full / design) * 100
+    } else if (cap + 0 > 0) {
+      pct = cap + 0
+    }
+    if (pct <= 0) exit
+    if (pct > 100) pct = 100
+    printf "%d", int(pct + 0.5)
+  }'
+}
+
 if [[ $shell_output == "true" ]]; then
   printf 'percentage\t%s\n' "${percentage}%"
   if [[ $charge_holding == "true" ]]; then
@@ -114,6 +130,17 @@ if [[ $shell_output == "true" ]]; then
   printf 'rate\t%s\n' "${power_rate}W"
   printf 'size\t%s\n' "${capacity}Wh"
   printf 'time\t%s\n' "$time_remaining"
+
+  energy_full=$(awk '/energy-full:/ { print $2; exit }' <<<"$battery_info")
+  energy_full_design=$(awk '/energy-full-design:/ { print $2; exit }' <<<"$battery_info")
+  upower_capacity=$(awk '/^ *capacity:/ { gsub(/%/, "", $2); print $2; exit }' <<<"$battery_info")
+  health=$(compute_health "$energy_full" "$energy_full_design" "$upower_capacity")
+  if [[ -z $health ]]; then
+    sysfs_full=$(read_sysfs_number "$battery_path/energy_full" || read_sysfs_number "$battery_path/charge_full" || true)
+    sysfs_design=$(read_sysfs_number "$battery_path/energy_full_design" || read_sysfs_number "$battery_path/charge_full_design" || true)
+    health=$(compute_health "$sysfs_full" "$sysfs_design" "")
+  fi
+  [[ -n $health ]] && printf 'health\t%s\n' "${health}%"
 
   cycles=$(cat "$power_supply_path"/BAT*/cycle_count 2>/dev/null | head -1)
 

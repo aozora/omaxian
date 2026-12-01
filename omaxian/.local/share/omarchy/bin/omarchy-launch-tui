@@ -1,19 +1,21 @@
 #!/bin/bash
 
 # omarchy:summary=Launch a TUI command in the default terminal with Omarchy styling
-# omarchy:args=[--app-id=<app-id>] <command> [args...]
+# omarchy:args=[--app-id=<app-id>] [--title=<title>] <command> [args...]
 #
 # Omaxian: upstream uses uwsm-app + xdg-terminal-exec. Here: kitty via i3_term
 # (floating when OMARCHY_TUI_FLOAT=1). --app-id is accepted and ignored.
 
 set -euo pipefail
 
-if [[ ${1:-} == --app-id=* ]]; then
+title=""
+while [[ ${1:-} == --app-id=* || ${1:-} == --title=* ]]; do
+  [[ $1 == --title=* ]] && title="${1#--title=}"
   shift
-fi
+done
 
 if (( $# < 1 )); then
-  echo "Usage: omarchy-launch-tui [--app-id=<app-id>] <command> [args...]" >&2
+  echo "Usage: omarchy-launch-tui [--app-id=<app-id>] [--title=<title>] <command> [args...]" >&2
   exit 1
 fi
 
@@ -31,6 +33,11 @@ fi
 
 # Rebuild PATH for login-shell children (same as floating-terminal helper).
 export PATH="$OMARCHY_PATH/bin:${PATH:-}"
+
+# Programs that never name their window get the title from inside the terminal.
+if [[ -n $title ]]; then
+  set -- sh -c 'printf "\033]2;%s\007" "$1"; shift; exec "$@"' _ "$title" "$@"
+fi
 
 if [[ ${OMARCHY_TUI_FLOAT:-0} == 1 && -x ${HOME}/.config/i3/scripts/i3_term ]]; then
   exec "$term" --float -e "$@"

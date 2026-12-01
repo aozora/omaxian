@@ -44,10 +44,10 @@ REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # Upstream Omarchy is not vendored — it is cloned into omarchy-quattro/ (pinned).
 # Override either with an env var: OMARCHY_UPSTREAM_URL=… OMARCHY_UPSTREAM_REF=…
 UPSTREAM_URL="${OMARCHY_UPSTREAM_URL:-https://github.com/omacom/omarchy.git}"
-UPSTREAM_REF="${OMARCHY_UPSTREAM_REF:-v4.6.0-rc1}"
+UPSTREAM_REF="${OMARCHY_UPSTREAM_REF:-v4.6.0-rc2}"
 # Since 4.6 the stock wallpapers live in their own repository.
 BACKGROUNDS_URL="${OMARCHY_BACKGROUNDS_URL:-https://github.com/omacom/omarchy-themes-backgrounds.git}"
-BACKGROUNDS_REF="${OMARCHY_BACKGROUNDS_REF:-v2026.11.25}"
+BACKGROUNDS_REF="${OMARCHY_BACKGROUNDS_REF:-v2026.11.30}"
 
 omaxian_banner
 omaxian_msg "install  $(id -un)  $TARGET_HOME"
@@ -119,6 +119,12 @@ mkdir -p "$OMARCHY_SHARE" "$OMARCHY_CONFIG"/{themes,themed}
 rm -rf "$OMARCHY_SHARE"/{themes,default,bin,icons}
 
 cp -r "$UPSTREAM_DIR/themes" "$OMARCHY_SHARE/themes"
+
+# A theme carrying a hardware file is made for one vendor's machines. The port
+# has no hardware gate, so it is not offered.
+for marker in "$OMARCHY_SHARE/themes"/*/hardware; do
+	[ -f "$marker" ] && rm -rf "${marker%/hardware}"
+done
 INSTALLED=$(find "$OMARCHY_SHARE/themes" -mindepth 1 -maxdepth 1 -type d | wc -l)
 
 # 4.6 themes ship neither wallpapers nor icons.theme. Add both back, only where

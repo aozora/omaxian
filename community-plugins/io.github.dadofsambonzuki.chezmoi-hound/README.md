@@ -4,7 +4,7 @@ Dotfile drift in the Omaxian bar, for [chezmoi](https://www.chezmoi.io/). Port o
 [dadofsambonzuki/chezmoi-hound](https://github.com/dadofsambonzuki/chezmoi-hound)
 (upstream commit `0054c80`, plugin version `1.2.2`).
 
-The bar shows one number: managed files edited in `$HOME`, plus uncommitted
+The bar shows a drive icon and one number: managed files edited in `$HOME`, plus uncommitted
 paths in the source repo, plus unpushed commits. The panel lists them and can
 capture and commit, push, apply the source, ignore a path, or undo one of the
 latest commits. An AI agent can suggest the commit message.

@@ -554,23 +554,33 @@ Panel {
     id: saveProc
   }
 
-  Row {
+  // Drive glyph, then the count; stacked on a vertical bar.
+  Grid {
     id: badge
     anchors.centerIn: parent
+    columns: root.vertical ? 1 : 2
+    spacing: Style.space(4)
+    horizontalItemAlignment: Grid.AlignHCenter
+    verticalItemAlignment: Grid.AlignVCenter
 
-    // Just the count. A Nerd Font glyph used to sit to its left; it was dropped
-    // because the codepoint it used draws a barcode in this font, not a git
-    // icon, and a bare number is clearer than a number with a puzzle next to it.
+    Text {
+      textFormat: Text.PlainText
+      text: "󰋊" // nf-md-harddisk
+      color: badgeLabel.color
+      font.family: badgeLabel.font.family
+      font.pixelSize: Style.bar.iconFont
+      renderType: Text.NativeRendering
+    }
+
     Text {
       id: badgeLabel
-      anchors.verticalCenter: parent.verticalCenter
       textFormat: Text.PlainText
       text: root.countText()
       // One colour whether or not there is anything to report: a dimmed zero
       // read as a different kind of number rather than as "nothing to do".
       color: Color.foreground
       font.family: root.bar ? root.bar.fontFamily : Style.font.family
-      font.pixelSize: Math.max(9, Math.round(root.barSize * 0.5))
+      font.pixelSize: Style.font.body
       renderType: Text.NativeRendering
     }
   }

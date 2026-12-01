@@ -17,7 +17,8 @@ BarWidget {
   property var activeIndicatorIds: []
   property var indicatorActiveStates: ({})
   property bool indicatorAreaHovered: false
-  property bool indicatorItemHovered: false
+  property var hoveredIndicatorItems: []
+  readonly property bool indicatorItemHovered: hoveredIndicatorItems.length > 0
   // Held a moment after the pointer leaves, so crossing between icons, or a
   // frame where the widget moves under a still pointer, doesn't flicker them.
   property bool hoverRevealHeld: false
@@ -77,8 +78,10 @@ BarWidget {
     syncHoverReveal()
   }
 
-  function setIndicatorItemHovered(hovered) {
-    indicatorItemHovered = hovered
+  function setIndicatorItemHovered(hovered, item) {
+    var items = hoveredIndicatorItems.filter(function(hoveredItem) { return hoveredItem !== item })
+    if (hovered) items.push(item)
+    hoveredIndicatorItems = items
     syncHoverReveal()
   }
 
@@ -223,6 +226,10 @@ BarWidget {
     y: root.vertical ? alongStart : 0
     width: root.vertical ? (root.implicitWidth || root.barSize) : alongLength
     height: root.vertical ? alongLength : (root.implicitHeight || root.barSize)
+
+    // Below the icons so their mouse areas receive hover; the icons
+    // themselves keep the inactive block revealed while hovered.
+    z: -1
 
     HoverHandler {
       onHoveredChanged: root.setIndicatorAreaHovered(hovered)
