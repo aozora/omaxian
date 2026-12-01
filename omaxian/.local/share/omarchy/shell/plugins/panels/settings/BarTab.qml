@@ -34,7 +34,7 @@ Item {
     var p = String(bar.position || "top")
     return /^(top|bottom|left|right)$/.test(p) ? p : "top"
   }
-  readonly property bool transparent: bar.transparent === true
+  readonly property bool transparent: bar.transparent !== false
   readonly property bool island: bar.island === true
   readonly property int islandMargin: {
     var n = Number(bar.islandMargin)

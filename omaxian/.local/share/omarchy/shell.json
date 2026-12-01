@@ -3,6 +3,7 @@
   "bar": {
     "enabled": true,
     "position": "top",
+    "transparent": true,
     "centerAnchor": "omarchy.clock",
     "layout": {
       "left": [

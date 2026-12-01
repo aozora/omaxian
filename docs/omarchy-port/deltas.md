@@ -362,9 +362,11 @@ apply unless replaced here.
 | `bin/omarchy-launch-shell`, `Commons/Util.qml` | jemalloc `MALLOC_CONF`, scrubbed for launched apps | same | `local` | **keep** | Apps started outside `Util.exec*` (launcher, Startup tab) inherit it. |
 | `Commons/Util.qml` (`wheelScroll`) | scales touchpad pixels by `Style.touchpadScrollFactor` | unscaled, as the port menu already was | `local` | **keep** | `Ui/WheelScroll.qml` is verbatim and does scale. |
 | `scripts/install.sh` (themes) | `omarchy-theme-list` hides themes by `hardware` file | such themes are not installed | `local` | **keep** | `omarchy-theme-available` is not ported. |
-| `plugins/bar/Bar.qml`, `shell.json` | clear bar by default, wallpaper mist, Quake console fill | port version | — | **keep** | |
+| `plugins/bar/Bar.qml`, `BarTab.qml`, `shell.json`, `shell.qml` | clear bar by default through `bar.background` | same default through `bar.transparent` | `local` | **keep** | Wallpaper mist and Quake console fill not ported. |
+| `plugins/menu/Menu.qml` | back button, right-click back | same; the button is hidden in dmenu mode | `local` | **keep** | |
+| `plugins/panels/dock/` | `plugins/dock` visibility (`always`, `first-app`, `hidden`, `off`), moves off the bar edge | port dock: three modes, default `always`, moves to the top under a bottom bar | `local` | **keep** | Disabling the plugin is `off`. Old `auto-hide` still reads as `hidden`. |
 | `plugins/bar/widgets/Indicators*` | `PasswordlessLogin` indicator | absent | — | **keep** | Hover tracking is merged. |
-| `shell.qml` | lazy bar widgets, service load order, startup and shutdown covers | port version | — | **keep** | The emoji and reminder overlays still load on demand (manifests remirrored). |
+| `shell.qml` | lazy bar widgets, service load order, startup and shutdown covers | lazy widgets and load order merged; no covers | `local` | **keep** | The emoji and reminder overlays still load on demand (manifests remirrored). |
 | `Ui/OverlayWindow.qml`, `services/AppLibrary.qml`, `plugins/services/idle/` | changes | port version | — | **keep** | |
 
 ## Not ported (absent from omaxian by decision — not a divergence to track)

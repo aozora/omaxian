@@ -325,14 +325,18 @@ Item {
         onClicked: root.persist({ hoverAnimation: !root.settings.hoverAnimation })
       }
 
-      Toggle {
+      Dropdown {
         width: parent.width
-        label: "Autohide"
-        description: "Hide the dock off the bottom edge; peek on hover. Default off."
-        checked: root.settings.autoHide === true
+        label: "Visibility"
+        value: root.settings.visibility
+        options: [
+          { value: "always", label: "Always shown" },
+          { value: "first-app", label: "Until a window opens" },
+          { value: "hidden", label: "Hidden until hover" }
+        ]
         foreground: root.foreground
         fontFamily: root.fontFamily
-        onClicked: root.persist({ autoHide: !root.settings.autoHide })
+        onChanged: function(v) { root.persist({ visibility: v }) }
       }
 
       PanelSectionHeader {

@@ -1595,6 +1595,15 @@ Item {
       }
     }
 
+    // Right-click or the mouse's back button goes up a level. Declared below
+    // the column, so rows and fields keep their own left clicks.
+    MouseArea {
+      anchors.fill: parent
+      acceptedButtons: Qt.RightButton | Qt.BackButton
+      enabled: !root.deleteConfirmOpen
+      onClicked: root.goBack()
+    }
+
     Column {
       anchors.fill: parent
       spacing: root.contentSpacing
@@ -1605,9 +1614,28 @@ Item {
         radius: root.cornerRadius
         color: "transparent"
 
+        PanelActionButton {
+          id: backButton
+          visible: root.activeMenu !== "root" && !root.dmenuActive
+          enabled: !root.deleteConfirmOpen
+          anchors.left: parent.left
+          anchors.verticalCenter: parent.verticalCenter
+          iconText: Commons.I18n.rightToLeft ? "→" : "←"
+          tooltipText: Commons.I18n.t("common.back")
+          foreground: Util.alpha(root.foreground, 0.55)
+          hoverColor: root.selectedText
+          fontFamily: root.fontFamily
+          fontSize: Style.font.heading
+          onClicked: {
+            root.goBack()
+            filterInput.forceActiveFocus()
+          }
+        }
+
         FilterInput {
           id: filterInput
-          anchors.left: parent.left
+          anchors.left: backButton.visible ? backButton.right : parent.left
+          anchors.leftMargin: backButton.visible ? Style.spacing.sm : 0
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
           keyHandler: keyCatcher
