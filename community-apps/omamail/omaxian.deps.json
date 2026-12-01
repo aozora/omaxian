@@ -1,0 +1,22 @@
+{
+  "apt": [
+    "ca-certificates",
+    "curl",
+    "libgtk-4-1",
+    "libwebkitgtk-6.0-4",
+    "libfontconfig1",
+    "libharfbuzz0b",
+    "libpango-1.0-0",
+    "libpangocairo-1.0-0",
+    "gnome-keyring",
+    "libgl1-mesa-dri",
+    "libgtk-3-bin",
+    "xdg-utils"
+  ],
+  "manual": [
+    "Installs upstream's pinned Linux binary (x86_64 or aarch64; glibc 2.39+, so Excalibur / trixie or newer). Nothing is compiled.",
+    "Passwords and tokens go to the Secret Service (gnome-keyring). It must be running and unlocked in the X session.",
+    "Bar widget: enable Omamail in Settings → Bar when it is not already there.",
+    "Settings → Default mail client claims mailto: links, but its key binding is Hyprland-only. See community-apps/omamail/README.md for i3 binds."
+  ]
+}

@@ -5,7 +5,7 @@ then trim the take and save an H.264 MP4. Upstream 0.4.0 adds live Omarchy
 language sync (`Translator` + embedded catalogs) and other feature work; see
 [`README.upstream.md`](README.upstream.md).
 
-Port of [omacom/monologue](https://github.com/omacom/monologue) **0.4.0**
+Port of [omacom/monologue](https://github.com/omacom/monologue) **0.4.1**
 (upstream commit `28fa956`, full SHA in `.omaxian-upstream-commit`).
 
 This is a **standalone app**, not a Quickshell plugin. It lives under

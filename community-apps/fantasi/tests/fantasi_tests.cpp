@@ -572,6 +572,10 @@ private slots:
         found = Models::discover(json(q("{'models': {'z': {'kind': 'image', 'name': 'Z', 'unit': 'installing', 'error': 'The download stopped', 'install': {'phase': 'failed'}}}}")), {}, true);
         QCOMPARE(found.setupPhase, QString("failed"));
         QCOMPARE(found.reason, QString("The download stopped"));
+
+        // urllib's words for a dead network are said plainly instead.
+        found = Models::discover(json(q("{'models': {'z': {'kind': 'image', 'name': 'Z', 'unit': 'installing', 'error': '<urlopen error [Errno -3] Temporary failure in name resolution>', 'install': {'phase': 'failed'}}}}")), {}, true);
+        QCOMPARE(found.reason, QString("Couldn't reach the internet. Check the connection and try again."));
     }
 
     void theLibraryListsEveryMediaModelAndWhatItTakes() {
