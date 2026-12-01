@@ -243,7 +243,7 @@ BarWidget {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: parent.parent.modelData.action
-                color: BarPalette.popupSubtext
+                color: Qt.alpha(Commons.Color.popups.text, 0.85)
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
                 elide: Text.ElideRight
