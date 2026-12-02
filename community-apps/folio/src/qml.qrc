@@ -5,6 +5,7 @@
         <file alias="ClashDialog.qml">ClashDialog.qml</file>
         <file alias="ConfirmDialog.qml">ConfirmDialog.qml</file>
         <file alias="DriveMenu.qml">DriveMenu.qml</file>
+        <file alias="FileDrag.qml">FileDrag.qml</file>
         <file alias="FileListView.qml">FileListView.qml</file>
         <file alias="FileMenu.qml">FileMenu.qml</file>
         <file alias="FileRow.qml">FileRow.qml</file>
@@ -14,16 +15,19 @@
         <file alias="FolderGrid.qml">FolderGrid.qml</file>
         <file alias="FolderList.qml">FolderList.qml</file>
         <file alias="FolderPane.qml">FolderPane.qml</file>
+        <file alias="FolioCheckBox.qml">FolioCheckBox.qml</file>
         <file alias="FolioDialog.qml">FolioDialog.qml</file>
-        <file alias="FolioMenuItem.qml">FolioMenuItem.qml</file>
         <file alias="FolioMenu.qml">FolioMenu.qml</file>
+        <file alias="FolioMenuItem.qml">FolioMenuItem.qml</file>
         <file alias="FolioScrollBar.qml">FolioScrollBar.qml</file>
         <file alias="FolioText.qml">FolioText.qml</file>
         <file alias="FolioToolTip.qml">FolioToolTip.qml</file>
+        <file alias="Format.js">Format.js</file>
         <file alias="FormatDialog.qml">FormatDialog.qml</file>
         <file alias="Glyph.qml">Glyph.qml</file>
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
         <file alias="IconButton.qml">IconButton.qml</file>
+        <file alias="ItemDrop.qml">ItemDrop.qml</file>
         <file alias="Main.qml">Main.qml</file>
         <file alias="MediaPreview.qml">MediaPreview.qml</file>
         <file alias="MenuLine.qml">MenuLine.qml</file>
@@ -40,6 +44,7 @@
         <file alias="Sidebar.qml">Sidebar.qml</file>
         <file alias="SortMenu.qml">SortMenu.qml</file>
         <file alias="Spinner.qml">Spinner.qml</file>
-        <file alias="Format.js">Format.js</file>
+        <file alias="SpringOpen.qml">SpringOpen.qml</file>
+        <file alias="ViewButtons.qml">ViewButtons.qml</file>
     </qresource>
 </RCC>

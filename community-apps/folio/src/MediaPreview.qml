@@ -21,9 +21,8 @@ Item {
         const h = Math.floor(total / 3600)
         const m = Math.floor(total / 60) % 60
         const s = total % 60
-        const num = v => v.toLocaleString(Qt.locale(), "f", 0)
-        const two = v => (v < 10 ? num(0) : "") + num(v)
-        return h > 0 ? num(h) + ":" + two(m) + ":" + two(s) : num(m) + ":" + two(s)
+        const two = v => (v < 10 ? Format.integer(0) : "") + Format.integer(v)
+        return h > 0 ? Format.integer(h) + ":" + two(m) + ":" + two(s) : Format.integer(m) + ":" + two(s)
     }
 
     MediaPlayer {
@@ -79,7 +78,6 @@ Item {
                 FolioText {
                     Layout.alignment: Qt.AlignHCenter
                     text: player.metaData.stringValue(MediaMetaData.Title) || previewer.item.name || ""
-                    textFormat: Text.PlainText
                     color: theme.brightForeground
                     size: 16
                     font.weight: Font.DemiBold
@@ -107,12 +105,13 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: 52
+            implicitHeight: Math.max(Math.round(52 * theme.textScale), Math.ceil(controlsRow.implicitHeight) + 8)
             color: theme.background
 
             // Time runs left to right in every language, as the seek keys
             // (Shift+← back, Shift+→ ahead) do.
             RowLayout {
+                id: controlsRow
                 anchors.fill: parent
                 anchors.leftMargin: 16
                 anchors.rightMargin: 24

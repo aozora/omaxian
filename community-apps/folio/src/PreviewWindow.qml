@@ -36,6 +36,7 @@ ApplicationWindow {
 
     readonly property bool rtl: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property var item: previewer.item
+    readonly property bool invalidLink: !!item && !!item.invalidLink
     readonly property string viewer: previewer.viewer
     readonly property bool external: viewer === "video" || viewer === "audio" || viewer === "pdf"
     // Whatever is showing; zooming, scrolling and playback keys go to it when
@@ -56,9 +57,9 @@ ApplicationWindow {
     Shortcut { sequences: ["Space", "Escape", "Q"]; context: Qt.ApplicationShortcut; onActivated: win.helpVisible ? win.helpVisible = false : Qt.quit() }
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
     // The folder's files run right to left when mirrored, so Left is next.
-    Shortcut { sequence: "Left"; context: Qt.ApplicationShortcut; onActivated: win.rtl ? previewer.next() : previewer.previous() }
-    Shortcut { sequence: "Right"; context: Qt.ApplicationShortcut; onActivated: win.rtl ? previewer.previous() : previewer.next() }
-    Shortcut { sequences: ["Return", "Enter"]; context: Qt.ApplicationShortcut; onActivated: previewer.open() }
+    Shortcut { sequence: "Left"; enabled: !win.helpVisible; context: Qt.ApplicationShortcut; onActivated: win.rtl ? previewer.next() : previewer.previous() }
+    Shortcut { sequence: "Right"; enabled: !win.helpVisible; context: Qt.ApplicationShortcut; onActivated: win.rtl ? previewer.previous() : previewer.next() }
+    Shortcut { objectName: "openShortcut"; sequences: ["Return", "Enter"]; enabled: !win.helpVisible && !win.invalidLink; context: Qt.ApplicationShortcut; onActivated: previewer.open() }
     // ↑ and ↓ scroll what's taller than the window (a long text, a zoomed
     // picture, a PDF); anything that fits moves to the item above or below,
     // as the arrows do in the folder.
@@ -75,16 +76,16 @@ ApplicationWindow {
         else
             previewer.stepRow(direction)
     }
-    Shortcut { sequences: ["Up"]; context: Qt.ApplicationShortcut; onActivated: win.upDown(-1) }
-    Shortcut { sequences: ["Down"]; context: Qt.ApplicationShortcut; onActivated: win.upDown(1) }
-    Shortcut { sequences: [StandardKey.MoveToPreviousPage]; context: Qt.ApplicationShortcut; onActivated: win.call("page", -1) }
-    Shortcut { sequences: [StandardKey.MoveToNextPage]; context: Qt.ApplicationShortcut; onActivated: win.call("page", 1) }
-    Shortcut { sequences: [StandardKey.ZoomIn, "Ctrl+="]; context: Qt.ApplicationShortcut; onActivated: win.call("zoomBy", 1.25) }
-    Shortcut { sequences: [StandardKey.ZoomOut]; context: Qt.ApplicationShortcut; onActivated: win.call("zoomBy", 0.8) }
-    Shortcut { sequence: "Ctrl+0"; context: Qt.ApplicationShortcut; onActivated: win.call("fit") }
-    Shortcut { sequence: "K"; context: Qt.ApplicationShortcut; onActivated: win.call("toggle") }
-    Shortcut { sequence: "Shift+Left"; context: Qt.ApplicationShortcut; onActivated: win.call("seek", -5) }
-    Shortcut { sequence: "Shift+Right"; context: Qt.ApplicationShortcut; onActivated: win.call("seek", 5) }
+    Shortcut { sequences: ["Up"]; enabled: !win.helpVisible; context: Qt.ApplicationShortcut; onActivated: win.upDown(-1) }
+    Shortcut { sequences: ["Down"]; enabled: !win.helpVisible; context: Qt.ApplicationShortcut; onActivated: win.upDown(1) }
+    Shortcut { sequences: [StandardKey.MoveToPreviousPage]; enabled: !win.helpVisible; context: Qt.ApplicationShortcut; onActivated: win.call("page", -1) }
+    Shortcut { sequences: [StandardKey.MoveToNextPage]; enabled: !win.helpVisible; context: Qt.ApplicationShortcut; onActivated: win.call("page", 1) }
+    Shortcut { sequences: [StandardKey.ZoomIn, "Ctrl+="]; enabled: !win.helpVisible; context: Qt.ApplicationShortcut; onActivated: win.call("zoomBy", 1.25) }
+    Shortcut { sequences: [StandardKey.ZoomOut]; enabled: !win.helpVisible; context: Qt.ApplicationShortcut; onActivated: win.call("zoomBy", 0.8) }
+    Shortcut { sequence: "Ctrl+0"; enabled: !win.helpVisible; context: Qt.ApplicationShortcut; onActivated: win.call("fit") }
+    Shortcut { sequence: "K"; enabled: !win.helpVisible; context: Qt.ApplicationShortcut; onActivated: win.call("toggle") }
+    Shortcut { sequence: "Shift+Left"; enabled: !win.helpVisible; context: Qt.ApplicationShortcut; onActivated: win.call("seek", -5) }
+    Shortcut { sequence: "Shift+Right"; enabled: !win.helpVisible; context: Qt.ApplicationShortcut; onActivated: win.call("seek", 5) }
 
     Item {
         anchors.fill: parent
@@ -96,10 +97,11 @@ ApplicationWindow {
             // What it is, where it sits in the folder, and the way out.
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: 60
+                implicitHeight: Math.max(Math.round(60 * theme.textScale), Math.ceil(headerRow.implicitHeight) + 12)
                 color: theme.background
 
                 RowLayout {
+                    id: headerRow
                     anchors.fill: parent
                     anchors.leftMargin: 24
                     anchors.rightMargin: 12
@@ -114,7 +116,6 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignLeft
                             text: win.item.name || ""
-                            textFormat: Text.PlainText
                             color: theme.brightForeground
                             size: 15
                             font.weight: Font.DemiBold
@@ -123,7 +124,10 @@ ApplicationWindow {
                         FolioText {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignLeft
-                            text: Format.summary(win.item, previewer.type)
+                            text: {
+                                translator.language // Re-read when the language (and so its units, digits, and type name) changes.
+                                return Format.summary(win.item, previewer.type)
+                            }
                             color: theme.secondaryForeground
                             size: 12
                             elide: Text.ElideRight
@@ -132,8 +136,11 @@ ApplicationWindow {
 
                     FolioText {
                         visible: previewer.count > 1
-                        text: qsTr("%1 of %2").arg((previewer.index + 1).toLocaleString(Qt.locale(), "f", 0))
-                                              .arg(previewer.count.toLocaleString(Qt.locale(), "f", 0))
+                        text: {
+                            translator.language
+                            return qsTr("%1 of %2").arg(Format.integer(previewer.index + 1))
+                                                   .arg(Format.integer(previewer.count))
+                        }
                         color: theme.secondaryForeground
                         size: 12
                     }
@@ -151,7 +158,7 @@ ApplicationWindow {
                         enabled: previewer.index + 1 < previewer.count
                         onClicked: previewer.next()
                     }
-                    IconButton { glyph: "open"; text: qsTr("Open (⏎)"); onClicked: previewer.open() }
+                    IconButton { objectName: "openButton"; glyph: "open"; text: qsTr("Open (⏎)"); enabled: !win.invalidLink; onClicked: previewer.open() }
                     IconButton { glyph: "close"; text: qsTr("Close"); onClicked: Qt.quit() }
                 }
                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Qt.alpha(theme.foreground, 0.12) }
@@ -197,6 +204,7 @@ ApplicationWindow {
         // The mouse's back and forward thumb buttons step through the folder.
         MouseArea {
             anchors.fill: parent
+            enabled: !win.helpVisible
             acceptedButtons: Qt.BackButton | Qt.ForwardButton
             onPressed: mouse => mouse.button === Qt.BackButton ? previewer.previous() : previewer.next()
         }
@@ -435,7 +443,10 @@ ApplicationWindow {
             }
             FolioText {
                 Layout.alignment: Qt.AlignHCenter
-                text: Format.count(win.item.itemCount)
+                text: {
+                    translator.language
+                    return Format.count(win.item.itemCount)
+                }
                 color: theme.secondaryForeground
             }
             Item { Layout.fillHeight: true }
@@ -449,13 +460,14 @@ ApplicationWindow {
         id: otherView
 
         Item {
+            id: otherRoot
             Image {
                 id: thumb
                 anchors.fill: parent
                 anchors.margins: 32
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
-                source: win.item.path ? Format.thumb(win.item.path, win.item.mime, 1024, win.item.modified) : ""
+                source: win.item.path && !win.invalidLink ? Format.thumb(win.item.path, win.item.mime, 1024, win.item.modified) : ""
                 visible: status === Image.Ready
             }
             ColumnLayout {
@@ -464,7 +476,7 @@ ApplicationWindow {
                 spacing: 14
                 Glyph {
                     Layout.alignment: Qt.AlignHCenter
-                    name: "file"
+                    name: Format.itemGlyph(win.item)
                     size: 120
                     scaled: false
                     stroke: 1.1
@@ -472,13 +484,34 @@ ApplicationWindow {
                 }
                 FolioText {
                     Layout.alignment: Qt.AlignHCenter
-                    text: win.item.extension || ""
-                    textFormat: Text.PlainText
+                    text: {
+                        translator.language
+                        return win.invalidLink ? Format.summary(win.item, previewer.type) : (win.item.extension || "")
+                    }
+                    visible: text.length > 0
                     color: theme.accent
                     font.weight: Font.DemiBold
                 }
+                RowLayout {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.maximumWidth: Math.max(0, Math.min(otherRoot.width - 96, 640))
+                    visible: win.invalidLink && (win.item.linkTarget || "").length > 0
+                    spacing: 8
+                    //: Where a symbolic link points.
+                    FolioText {
+                        text: qsTr("Target")
+                        color: theme.secondaryForeground
+                    }
+                    FolioText {
+                        Layout.fillWidth: true
+                        text: Format.homeless(win.item.linkTarget, previewer.home)
+                        elide: Text.ElideMiddle
+                        color: theme.foreground
+                    }
+                }
                 FolioText {
                     Layout.alignment: Qt.AlignHCenter
+                    visible: !win.invalidLink
                     text: thumb.status === Image.Loading ? qsTr("Making a preview…") : qsTr("No preview for this type. Press ⏎ to open it.")
                     color: theme.secondaryForeground
                 }

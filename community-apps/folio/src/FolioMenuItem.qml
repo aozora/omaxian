@@ -27,7 +27,7 @@ MenuItem {
     visible: shown
     height: shown ? implicitHeight : 0
     activeFocusOnTab: shown
-    implicitHeight: Math.max(32, Math.round(28 * theme.textScale))
+    implicitHeight: Math.max(32, Math.round(28 * theme.textScale), Math.ceil(implicitContentHeight) + 8)
     leftPadding: 14
     rightPadding: 14
 
@@ -47,7 +47,6 @@ MenuItem {
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             text: entry.text
-            textFormat: Text.PlainText
             color: !entry.enabled ? theme.secondaryForeground : entry.highlighted ? theme.brightForeground : theme.foreground
         }
         FolioText {

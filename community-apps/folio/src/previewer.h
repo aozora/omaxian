@@ -37,6 +37,7 @@ class Previewer : public QObject {
     // and ↓ scroll it or step past it) isn't known.
     Q_PROPERTY(bool readingText READ readingText NOTIFY changed)
     Q_PROPERTY(QString type READ type NOTIFY changed)
+    Q_PROPERTY(QString home READ home CONSTANT)
 
 public:
     explicit Previewer(QObject *parent = nullptr);
@@ -68,6 +69,11 @@ public:
     QString text() const { return m_text; }
     bool readingText() const { return m_readingText; }
     QString type() const;
+    QString home() const;
+
+    // Whether `path` names an entry the preview window can open (including
+    // dangling symlinks and symlink loops, which show their link status).
+    static bool canPreview(const QString &path);
 
     Q_INVOKABLE void next();
     Q_INVOKABLE void previous();
@@ -78,13 +84,17 @@ public:
 
     // Which view shows a type: image, animated, thumbnail, video, audio,
     // pdf, markdown, text, archive, folder or other.
-    static QString viewerFor(const QString &mime, bool isDir);
+    static QString viewerFor(const QString &mime, bool isDir, const QString &extension = {});
     // Whether `bsdtar -tf` lists an archive of this type; a lone .gz, .xz or .zst isn't one.
     static bool listsArchive(const QString &mime);
+    // Whether previews show the file's opening text lines (plain text, code, CSV/TSV).
+    static bool readsAsText(const QString &kind, const QString &mime);
     // The first `shown` names in an archive, as bsdtar lists them within
-    // five seconds, or a sentence saying it couldn't. Waits on bsdtar, so
+    // five seconds, or a sentence saying it couldn't. Stops early when `stop`
+    // returns true (returning empty with `*ok = false`). Waits on bsdtar, so
     // it's called off the UI thread.
-    static QString archiveNames(const QString &path, int shown = 500);
+    static QString archiveNames(const QString &path, int shown = 500, bool *ok = nullptr,
+                                const std::function<bool()> &stop = {});
     // The opening part of a text file, ending at a line when there's more,
     // or nothing when it looks binary. Laying out text takes the UI thread
     // about a third of a millisecond per KB, so the preview reads 128 KB.
@@ -117,6 +127,8 @@ private:
     QString m_text;
     // The type read from what the shown file holds when its name gave none, for this showing only: a file written since is read again.
     QString m_readType;
+    // Where an invalid symlink points, shown in the preview window.
+    QString m_linkTarget;
     bool m_readingText = false;
     bool m_showHidden = false;
     QString m_sort = "name";
