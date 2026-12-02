@@ -369,6 +369,20 @@ apply unless replaced here.
 | `shell.qml` | lazy bar widgets, service load order, startup and shutdown covers | lazy widgets and load order merged; no covers | `local` | **keep** | The emoji and reminder overlays still load on demand (manifests remirrored). |
 | `Ui/OverlayWindow.qml`, `services/AppLibrary.qml`, `plugins/services/idle/` | changes | port version | — | **keep** | |
 
+## 4.6.0-rc3 (2026-12-02)
+
+Impact note: [v4_6_0_rc3.md](v4_6_0_rc3.md). Rows from earlier sections still
+apply unless replaced here.
+
+| File | Upstream | Omaxian | Transform | Status | Notes |
+|---|---|---|---|---|---|
+| `bin/omarchy-agent-account-add` | ready-again and not-switched notices; installs the Claude browser extension | notices merged; extension step dropped | `local` | **keep** | `omarchy-install-chromium-claude` is not ported. |
+| `bin/omarchy-install-ai-cli` | dispatches to `omarchy-install-ai-cli-<agent>`; skips every account dispatcher | detection only | `local` | **keep** | No packages to install. |
+| `bin/omarchy-bar-text-color`, `plugins/bar/Bar.qml`, `shell.qml` | speckle mist, `--spans`, Quake console fill | port version | — | **keep** | Wallpaper mist is not ported. |
+| `plugins/menu/Menu.qml` | Snapshots title/detail rows | port version | — | **keep** | `MenuModel.js` merged. |
+| `plugins/services/nightlight/Service.qml`, `bin/omarchy-toggle-nightlight` | `omarchy-runs-hyprsunset` | `redshift` | `local` | **keep** | |
+| `bin/omarchy-shell`, `bin/omarchy-default-editor`, `bin/omarchy-launch-floating-terminal-with-presentation` | `lock wake`; Grok Build label; `OOMPolicy` | port version | — | **keep** | |
+
 ## Not ported (absent from omaxian by decision — not a divergence to track)
 
 `plugins/{lock,background,clipboard,notifications,image-picker,dev-gallery}`,
