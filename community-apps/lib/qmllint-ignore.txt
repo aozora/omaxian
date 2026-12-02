@@ -18,6 +18,7 @@ folio/src/FolderColumns.qml|Property "horizontal" does not exist
 folio/src/FileRow.qml|Member "drags" not found on type "QQuickWindow"
 folio/src/FileTile.qml|Member "drags" not found on type "QQuickWindow"
 folio/src/SortMenu.qml|Member "target" not found on type "QQuickMenu"
+folio/src/FolioMenuItem.qml|Member "ignoreHover" not found on type "QQuickMenu"
 
 # Signed: TextItem (C++ QQuickPaintedItem)
 signed/src/PlacedItem.qml|Property "fill" does not exist
