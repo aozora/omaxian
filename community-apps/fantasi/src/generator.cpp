@@ -623,6 +623,8 @@ void Generator::finish(const QString &error) {
     m_jobOrigin.clear();
     m_error = error;
     m_locker.reset();
+    if (m_models)
+        m_models->readMemory();
     emit changed();
     emit finished(error);
 }

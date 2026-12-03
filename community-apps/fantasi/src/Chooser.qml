@@ -159,7 +159,7 @@ Item {
                                 rowSpacing: 3
                                 Label { visible: card.offer.downloadBytes > 0; text: qsTr("Download"); font.pixelSize: 13; color: root.muted }
                                 Label { visible: card.offer.downloadBytes > 0; text: root.size(card.offer.downloadBytes); font.pixelSize: 13; color: theme.foreground }
-                                Label { visible: card.offer.memoryBytes > 0; text: qsTr("Memory"); font.pixelSize: 13; color: root.muted }
+                                Label { visible: card.offer.memoryBytes > 0; text: models.memoryIsVram ? qsTr("VRAM") : qsTr("Memory"); font.pixelSize: 13; color: root.muted }
                                 Label { visible: card.offer.memoryBytes > 0; text: root.size(card.offer.memoryBytes); font.pixelSize: 13; color: theme.foreground }
                             }
                             Item { Layout.preferredHeight: 8 }

@@ -158,5 +158,9 @@
   "Updating…": "Updating…",
   "Use": "Use",
   "Remove %1 and free about %2?": "Remove %1 and free about %2?",
-  "Couldn't reach the internet. Check the connection and try again.": "Couldn't reach the internet. Check the connection and try again."
+  "Couldn't reach the internet. Check the connection and try again.": "Couldn't reach the internet. Check the connection and try again.",
+  "%1 GB VRAM free of %2 GB": "%1 GB VRAM free of %2 GB",
+  "Needs %1 GB VRAM (%2 GB is free)": "Needs %1 GB VRAM (%2 GB is free)",
+  "Using %1 GB VRAM": "Using %1 GB VRAM",
+  "VRAM": "VRAM"
 }
