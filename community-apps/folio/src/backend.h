@@ -64,11 +64,14 @@ public:
     // Tests keep theirs in a file of their own.
     static QString sortFor(const QString &path);
     static void rememberSort(const QString &path, const QString &sort);
+    static bool foldersFirstDefault();
     static void setSettingsFile(const QString &file) { s_settingsFile = file; }
     // The order chosen for the folder shown, from the sort menu or S:
     // remembered even when it's the one already in use, which can free
     // the folder to follow its parent again.
     Q_INVOKABLE void chooseSort(const QString &sort);
+    bool foldersFirst() const { return m_folder.foldersFirst(); }
+    Q_INVOKABLE void setFoldersFirst(bool foldersFirst);
     // Each column of the columns view in its own folder's order.
     Q_INVOKABLE QString sortOf(const QString &path) const { return sortFor(path); }
     Mounter *mounter() { return &m_mounter; }
@@ -84,7 +87,7 @@ public:
     QString busy() const { return m_busy.isEmpty() && !m_runs.isEmpty() ? m_runs.last().second : m_busy; }
     bool previewing() const { return m_preview.state() != QProcess::NotRunning; }
 
-    Q_INVOKABLE void navigate(const QString &path);
+    Q_INVOKABLE void navigate(const QString &path, bool selectFirst = true);
     Q_INVOKABLE void open(const QString &path);
     Q_INVOKABLE void goUp();
     Q_INVOKABLE void back();
@@ -102,7 +105,7 @@ public:
     // Selects `name` the next time the folder loads (after file work).
     Q_INVOKABLE void expectSelection(const QString &name) {
         m_pendingSelection = name;
-        m_leftBehind = false;
+        m_arrival = Arrival::Picked;
     }
     QVariantMap details() const;
     bool describing() const { return m_describingNow; }
@@ -122,7 +125,10 @@ public:
     Q_INVOKABLE QString takeSelection();
     // Whether that item is the folder just left, going up or back, rather
     // than one picked to be shown.
-    Q_INVOKABLE bool leftBehind() const { return m_leftBehind; }
+    Q_INVOKABLE bool leftBehind() const { return m_arrival == Arrival::LeftBehind; }
+    // Whether the folder should arrive with no item selected (e.g., clicking
+    // empty space in a column).
+    Q_INVOKABLE bool leaveUnselected() const { return m_arrival == Arrival::Unselected; }
     // The path as it's shown for editing (~ for home), going to a typed
     // path (a folder, or a file to select in its folder; ~ works; or a
     // server's address, connecting to it), and completing the last part of
@@ -187,11 +193,13 @@ signals:
     void activateRequested();
 
 private:
+    enum class Arrival { First, Unselected, Picked, LeftBehind };
+
     static QString gvfsRoot();
     QString trashPath() const;
     // False when `path` isn't a folder (any more), which is said in the
     // window and leaves everything as it was.
-    bool go(const QString &path, bool record);
+    bool go(const QString &path, bool record, Arrival arrival = Arrival::First, const QString &selection = {});
     void setMessage(const QString &message);
     void setBusy(const QString &busy);
     // Opening a plugin's item: a folder, a mount or a command.
@@ -224,7 +232,7 @@ private:
     QTimer m_noticeTimer;
     QString m_busy;
     QString m_pendingSelection;
-    bool m_leftBehind = false;
+    Arrival m_arrival = Arrival::First;
     static QString s_settingsFile;
     int m_sortsRevision = 0;
     bool m_choosing = false;
@@ -259,4 +267,5 @@ private:
     // The pane the working directory follows: the one used last.
     static inline Backend *s_working = nullptr;
     void moveWorkingDirectory();
+    static void syncFoldersFirst(bool foldersFirst, Backend *skip = nullptr);
 };

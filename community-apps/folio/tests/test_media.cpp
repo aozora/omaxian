@@ -937,16 +937,16 @@ private slots:
         QTRY_COMPARE(previewer.text(), QString("b"));
 
         // The listing moves the index without touching what's shown, which
-        // would restart a playing video.
+        // would restart a playing video. Mixed by default: a.md, album, b.txt, c.pdf.
         const int shown = changed.count();
         QTRY_COMPARE(previewer.count(), 4);
         QCOMPARE(previewer.index(), 2);
         QCOMPARE(changed.count(), shown);
         previewer.previous();
-        QCOMPARE(previewer.viewer(), QString("markdown"));
-        previewer.previous();
         QCOMPARE(previewer.viewer(), QString("folder"));
         QTRY_COMPARE(previewer.item().value("itemCount").toInt(), 0);
+        previewer.previous();
+        QCOMPARE(previewer.viewer(), QString("markdown"));
         previewer.previous();
         QCOMPARE(previewer.index(), 0);
         previewer.next();
@@ -956,9 +956,32 @@ private slots:
         previewer.next();
         QCOMPARE(previewer.index(), 3);
 
+        // With foldersFirst enabled, album comes first: album, a.md, b.txt, c.pdf.
+        Previewer grouped;
+        grouped.start(dir.filePath("b.txt"), false, "name", true);
+        QTRY_COMPARE(grouped.count(), 4);
+        QCOMPARE(grouped.index(), 2);
+        grouped.previous();
+        QCOMPARE(grouped.viewer(), QString("markdown"));
+        grouped.previous();
+        QCOMPARE(grouped.viewer(), QString("folder"));
+
+        // Live toggle over stdin updates sibling order without changing what's shown.
+        grouped.show(dir.filePath("a.md"));
+        QCOMPARE(grouped.index(), 1);
+        QSignalSpy relisted(&grouped, &Previewer::listed);
+        grouped.receive("folders-first 0");
+        QVERIFY(relisted.wait(3000));
+        QCOMPARE(grouped.item().value("name").toString(), QString("a.md"));
+        QCOMPARE(grouped.index(), 0);
+        grouped.receive("folders-first 1");
+        QVERIFY(relisted.wait(3000));
+        QCOMPARE(grouped.item().value("name").toString(), QString("a.md"));
+        QCOMPARE(grouped.index(), 1);
+
         // Folio pointing at a sibling keeps the list; another folder starts over.
         previewer.show(dir.filePath("a.md"));
-        QCOMPARE(previewer.index(), 1);
+        QCOMPARE(previewer.index(), 0);
         QCOMPARE(previewer.count(), 4);
         QTemporaryDir other;
         write(other.filePath("x.txt"), "x");

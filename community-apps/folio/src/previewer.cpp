@@ -237,9 +237,10 @@ QString Previewer::markdownOpening(const QString &text, int cells) {
     return text;
 }
 
-void Previewer::start(const QString &path, bool showHidden, const QString &sort) {
+void Previewer::start(const QString &path, bool showHidden, const QString &sort, bool foldersFirst) {
     m_showHidden = showHidden;
     m_sort = sort;
+    m_foldersFirst = foldersFirst;
     show(path);
 }
 
@@ -266,6 +267,7 @@ void Previewer::relist() {
     const QString folder = QFileInfo(m_entries.at(m_index).path).absolutePath();
     const bool showHidden = m_showHidden;
     const QString sort = m_sort;
+    const bool foldersFirst = m_foldersFirst;
     const QLocale locale;
     const auto latest = m_listing;
     auto *watcher = new QFutureWatcher<QVector<FolderModel::Entry>>(this);
@@ -293,8 +295,8 @@ void Previewer::relist() {
             emit listed();
         }
     });
-    watcher->setFuture(QtConcurrent::run(&FolderModel::listingPool(), [folder, showHidden, sort, locale, latest, generation] {
-        return FolderModel::list(folder, showHidden, sort, nullptr, [&] { return *latest != generation; }, locale);
+    watcher->setFuture(QtConcurrent::run(&FolderModel::listingPool(), [folder, showHidden, sort, foldersFirst, locale, latest, generation] {
+        return FolderModel::list(folder, showHidden, sort, nullptr, [&] { return *latest != generation; }, locale, foldersFirst);
     }));
 }
 
@@ -386,10 +388,17 @@ void Previewer::stepped() {
 }
 
 void Previewer::receive(const QString &line) {
-    if (line == "stepped")
+    if (line == "stepped") {
         stepped();
-    else if (!line.isEmpty())
+    } else if (line == "folders-first 1" || line == "folders-first 0") {
+        const bool foldersFirst = line.endsWith('1');
+        if (foldersFirst != m_foldersFirst) {
+            m_foldersFirst = foldersFirst;
+            relist();
+        }
+    } else if (!line.isEmpty()) {
         show(line);
+    }
 }
 
 void Previewer::report(const QString &line) {

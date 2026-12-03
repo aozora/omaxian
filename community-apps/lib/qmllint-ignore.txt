@@ -7,6 +7,7 @@ folio/src/FolderColumns.qml|Property "path" does not exist
 folio/src/FolderColumns.qml|Property "showHidden" does not exist
 folio/src/FolderColumns.qml|Property "sortMode" does not exist
 folio/src/FolderColumns.qml|Property "filter" does not exist
+folio/src/FolderColumns.qml|Property "foldersFirst" does not exist
 
 # Folio: KineticScroll (src/kineticscroll.h)
 folio/src/FileListView.qml|Property "target" does not exist
