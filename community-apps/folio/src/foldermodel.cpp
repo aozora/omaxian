@@ -593,6 +593,7 @@ static QString kindForExtension(const QString &extension) {
         {"vue", QStringLiteral("code")},       {"svelte", QStringLiteral("code")},
         {"swift", QStringLiteral("code")},     {"bash", QStringLiteral("code")},
         {"zsh", QStringLiteral("code")},       {"ini", QStringLiteral("code")},
+        {"nix", QStringLiteral("code")}, // Omaxian: Debian's shared-mime-info lacks it
         {"conf", QStringLiteral("code")},      {"cfg", QStringLiteral("code")},
         {"env", QStringLiteral("code")},
         {"sqlite", QStringLiteral("database")},{"db", QStringLiteral("database")},
@@ -747,6 +748,8 @@ QString FolderModel::kindForMime(const QString &mime, const QString &extension) 
         {"text/yaml", QStringLiteral("code")},
         // Scripts whose shared-mime-info entries inherit application/x-executable rather than text/plain.
         {"text/x-shellscript", QStringLiteral("code")},
+        // Omaxian: unknown to Debian's shared-mime-info, so not seen as text.
+        {"text/x-nix", QStringLiteral("code")},
         {"text/x-sh", QStringLiteral("code")},
         {"text/x-csh", QStringLiteral("code")},
         {"text/x-awk", QStringLiteral("code")},

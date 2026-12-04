@@ -143,6 +143,10 @@ Item {
 
     onZoomChanged: {
         tile.dragImage = ""
+        // Omaxian: on Qt 6.8 this runs before artBox has taken the new size.
+        Qt.callLater(tile.retakeDragPicture)
+    }
+    function retakeDragPicture() {
         if (hover.hovered)
             dragPicture.capture(artBox)
     }

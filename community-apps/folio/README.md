@@ -40,6 +40,9 @@ This is a **standalone app**, not a Quickshell plugin. It lives under
 | The column view's blank-space double-click catcher is a MouseArea behind `flick` | Moved into `flick.contentItem` for the same reason; same test |
 | Upstream builds the QML into a `FolioUI` module (`qrc:/FolioUI/…`, CMake only) | `folio.pro` (qmake fallback) loads the same files from `src/qml.qrc` at that path; keep it in step with `src/*.qml`, `src/*.js`. It defines `FOLIO_QMAKE`, which skips `Q_INIT_RESOURCE(qmlcache_folio_core)` (windows.cpp, previewer.cpp) |
 | Tests use `QQmlPropertyMap::create()` and a `QPointF` `QDragEnterEvent` (newer Qt) | `tests/test_*.cpp` use `new QQmlPropertyMap` and `toPoint()`, so the tests compile on Qt 6.8 |
+| A tile's drag picture is retaken as soon as its zoom changes | Retaken through `Qt.callLater`: on Qt 6.8 the handler runs before the art has its new size. `fileTileZoomDragHotspotAndDropAction` covers it |
+| `text/x-nix` is known to `shared-mime-info` | Debian's lacks it, so `src/foldermodel.cpp` lists the type and the `.nix` extension as code |
+| Tests expect a `022` umask | `tests/test_helpers.h` sets it; with Debian's `002` the plugin tests' folders are group-writable and Folio won't run them |
 
 ## Requirements
 

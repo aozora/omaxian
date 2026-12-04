@@ -1794,7 +1794,8 @@ private slots:
         QCOMPARE(folder->selectedCount(), 2);
         folder->setExpanded(0, true);
         QTRY_COMPARE(folder->rowCount(), 3);
-        QCOMPARE(root->property("cursor").toInt(), 2);
+        // Omaxian: the view's cursor can follow a moment after the rows.
+        QTRY_COMPARE(root->property("cursor").toInt(), 2);
         QCOMPARE(folder->get(2).value("name").toString(), QString("beside.txt"));
         QCOMPARE(folder->selectedCount(), 2);
 

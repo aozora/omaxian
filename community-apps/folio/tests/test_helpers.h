@@ -1,5 +1,6 @@
 #pragma once
 
+#include <sys/stat.h>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -676,6 +677,9 @@ protected:
 protected slots:
     void initTestCase()
     {
+        // Omaxian: Debian users often have umask 002, which makes the tests'
+        // plugin folders group-writable, and Folio rightly won't run those.
+        ::umask(022);
         qmlRegisterType<FolderModel>("Folio", 1, 0, "FolderModel");
         qmlRegisterType<DragPicture>("Folio", 1, 0, "DragPicture");
         qmlRegisterType<KineticScroll>("Folio", 1, 0, "KineticScroll");
