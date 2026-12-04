@@ -1,6 +1,7 @@
 // folio — Omarchy's file manager: airy, keyboard-first, and following the theme.
 
 #include <QDir>
+#include <QEventLoopLocker>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
@@ -8,6 +9,7 @@
 #include <QQmlEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QTimer>
 #include <QUrl>
 #include <cstdio>
 #include <cstring>
@@ -319,6 +321,7 @@ int main(int argc, char *argv[]) {
     if (!chooser && !args.isEmpty() && args.first() == "preview")
         return preview(app);
 
+    bool fileManagerService = false;
     QString target;
     bool endOfOptions = false;
     for (int i = chooser ? 1 : 0; i < args.size(); ++i) {
@@ -331,6 +334,10 @@ int main(int argc, char *argv[]) {
             if (isHelp(arg)) {
                 printUsage(stdout);
                 return 0;
+            }
+            if (!chooser && arg == "--file-manager-service") {
+                fileManagerService = true;
+                continue;
             }
             if (isOption(arg)) {
                 fprintf(stderr, "folio: unknown option: %s\n", qPrintable(arg));
@@ -370,6 +377,17 @@ int main(int argc, char *argv[]) {
     }
 
     Windows *windows = ensureSession();
+    // D-Bus activation already has a FileManager1 request waiting; let that
+    // request open the first window instead of opening Home before it arrives.
+    if (fileManagerService) {
+        if (!FileManager1::registerOn(windows))
+            return 1;
+        // Quit if activation never opens a window, without interrupting any
+        // running FileOps jobs that hold their own QEventLoopLocker.
+        QTimer::singleShot(30000, &app, [] { QEventLoopLocker idle; });
+        return app.exec();
+    }
+
     QString select;
     const QString start = Windows::startPath(target, &select);
     if (!windows->open(start, select))

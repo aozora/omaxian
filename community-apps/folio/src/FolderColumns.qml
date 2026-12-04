@@ -12,9 +12,21 @@ FocusScope {
     id: view
 
     property alias currentIndex: here.currentIndex
-    readonly property int columnWidth: Math.round(260 * theme.textScale)
+    // Keep both the current folder and the selected folder's contents legible
+    // in the narrower file chooser when enlarged text would otherwise push a
+    // column out of view (#243), as long as two columns still fit a readable row.
+    readonly property int columnWidth: {
+        const preferred = Math.round(260 * theme.textScale)
+        if (typeof chooser === "undefined" || !chooser || flick.width <= 1)
+            return preferred
+        const minReadable = 172 + Math.round(34 * theme.textScale)
+        const half = Math.floor((flick.width - 1) / 2)
+        if (half >= minReadable)
+            return Math.min(preferred, half)
+        return flick.width >= minReadable ? Math.min(preferred, Math.floor(flick.width)) : preferred
+    }
     readonly property int columnStep: columnWidth + 1
-    onColumnStepChanged: Qt.callLater(view.revealIfNeeded)
+    onColumnStepChanged: Qt.callLater(view.revealEnd, true)
     readonly property int rowHeight: Math.round(32 * theme.textScale)
     // PreviewPane's minimum readable width, scaled with the font so scaled
     // labels and controls stay legible.

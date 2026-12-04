@@ -409,7 +409,10 @@ FocusScope {
                 view.item.select(backend.folder.indexOf(pending), false)
             else if (!same || newSearch)
                 view.item.select(-1, false)
-            else if (!pane.cursorLetGo)
+            else if (answersHere && pane.lastPath.length > 0 && row < 0 && backend.folder.selectedCount === 0) {
+                backend.folder.selectOnly(-1)
+                view.item.letGo()
+            } else if (!pane.cursorLetGo)
                 view.item.select(row >= 0 ? row : Math.min(view.item.currentIndex, backend.folder.count - 1), true)
             // Remembered here too: put on the row it was already on, the
             // cursor doesn't signal a move, and an item from the folder
@@ -574,9 +577,10 @@ FocusScope {
 
             // Ctrl+scroll over the grid or the list steps its size, as Ctrl+=
             // and Ctrl+- do. It's the view's own, so it's asked before the
-            // view scrolls.
+            // view scrolls. The Loader holds it until the view is there: a
+            // handler without a parent is the garbage collector's to delete.
             WheelHandler {
-                parent: view.item
+                parent: view.item || view
                 enabled: pane.viewMode !== "columns" && !pane.modalOpen
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 acceptedModifiers: Qt.ControlModifier

@@ -8,6 +8,7 @@
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QRegularExpression>
+#include <QStringConverter>
 #include <QTimeZone>
 #include <QXmlStreamReader>
 #include <QUrl>
@@ -807,6 +808,23 @@ QString FolderModel::kindForMime(const QString &mime, const QString &extension) 
     return kind;
 }
 
+static QString exactFilename(const char *raw) {
+    // A lossy decode could give this entry another file's path. A leading
+    // U+FEFF is part of a filename, not an encoding marker (QFile::decodeName
+    // strips it on Qt 6, so decode with ConvertInitialBom).
+    using Flag = QStringConverter::Flag;
+    QStringDecoder decode(QStringDecoder::Utf8, Flag::Stateless | Flag::ConvertInitialBom);
+    const QString name = decode(QByteArrayView(raw));
+    return decode.hasError() ? QString() : name;
+}
+
+static bool isExactFilename(const char *raw) {
+    for (const unsigned char *p = reinterpret_cast<const unsigned char *>(raw); *p; ++p)
+        if (*p >= 0x80)
+            return !exactFilename(raw).isNull();
+    return true;
+}
+
 QString FolderModel::refinedKind(const QString &currentKind, const QString &sniffedMime, const QString &extension) {
     const QString sniffedKind = kindForMime(sniffedMime, extension);
     if (currentKind.isEmpty() || currentKind == QLatin1String("other") || currentKind == QLatin1String("text")
@@ -863,10 +881,12 @@ QVector<FolderModel::Entry> FolderModel::list(const QString &path, bool showHidd
             ::closedir(dir);
             return {};
         }
+        const QString name = exactFilename(raw);
+        if (name.isNull())
+            continue;
         struct stat st;
         int linkError = 0;
         const bool ok = statEntry(dfd, raw, &st, &linkError);
-        const QString name = QFile::decodeName(raw);
         entries.push_back(entryFromStat(name, prefix + name, ok ? &st : nullptr, mimes, linkError));
     }
     ::closedir(dir);
@@ -1014,7 +1034,9 @@ QVector<FolderModel::Entry> FolderModel::search(const QString &root, const QStri
             const unsigned char dtype = ent->d_type;
             const bool definitelyDir = dtype == DT_DIR;
             const bool definitelyNonDir = dtype != DT_DIR && dtype != DT_LNK && dtype != DT_UNKNOWN;
-            const QString name = QFile::decodeName(raw);
+            const QString name = exactFilename(raw);
+            if (name.isNull())
+                continue;
 
             // Check name match before stating, when we know it's not a dir (or no ext: filter).
             bool statLoaded = false;
@@ -1192,8 +1214,16 @@ QVector<FolderModel::Entry> FolderModel::listRecent(const QString &xbel, bool sh
                 const QDateTime modified = QDateTime::fromString(attrs.value("modified").toString(), Qt::ISODate);
                 if (!when.isValid() || (modified.isValid() && modified > when))
                     when = modified;
-                if (url.isLocalFile())
-                    used.push_back({url.toLocalFile(), when});
+                if (url.isLocalFile()) {
+                    // Fully decoded URLs can replace invalid percent-encoded
+                    // bytes with U+FFFD, pointing Recents at another item.
+                    const QString host = url.host();
+                    const QString path = url.path(QUrl::FullyDecoded);
+                    const QByteArray raw = QByteArray::fromPercentEncoding(url.path(QUrl::FullyEncoded).toLatin1());
+                    if ((host.isEmpty() || host.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0)
+                        && path.startsWith(QLatin1Char('/')) && !raw.contains('\0') && QFile::encodeName(path) == raw)
+                        used.push_back({path, when});
+                }
             }
         }
     }
@@ -1265,7 +1295,7 @@ void FolderModel::summarize(Entry &entry, bool showHidden) {
             break;
         }
         const char *raw = ent->d_name;
-        if (skipDotEntry(raw, showHidden))
+        if (skipDotEntry(raw, showHidden) || !isExactFilename(raw))
             continue;
         ++count;
         const char *dot = std::strrchr(raw, '.');
@@ -1274,7 +1304,7 @@ void FolderModel::summarize(Entry &entry, bool showHidden) {
         const QString ext = QString::fromLatin1(dot + 1).toLower();
         if (!pictures.contains(ext))
             continue;
-        const QString name = QFile::decodeName(raw);
+        const QString name = exactFilename(raw);
         if (found == 0) {
             best[0] = name;
             found = 1;
@@ -1306,6 +1336,7 @@ static int itemCountBounded(const QString &folder, bool showHidden, const std::f
     if (!dir)
         return -1;
     int count = 0;
+    int scanned = 0;
     for (;;) {
         errno = 0;
         dirent *ent = ::readdir(dir);
@@ -1321,11 +1352,12 @@ static int itemCountBounded(const QString &folder, bool showHidden, const std::f
             ::closedir(dir);
             return -1;
         }
-        ++count;
-        if (limit > 0 && count > limit) {
+        if (limit > 0 && ++scanned > limit) {
             ::closedir(dir);
             return -2;
         }
+        if (isExactFilename(raw))
+            ++count;
     }
 }
 
