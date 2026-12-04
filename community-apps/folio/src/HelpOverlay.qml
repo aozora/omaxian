@@ -53,7 +53,8 @@ Rectangle {
         ]},
         { title: qsTr("Selecting"), shortcuts: [
             [qsTr("Select a range"), [["Shift", "~" + qsTr("click")], ["Shift", "↑↓"]]],
-            [qsTr("Add or remove one"), [["Ctrl", "~" + qsTr("click")]]],
+            [qsTr("Add or remove one"), [["Ctrl", "~" + qsTr("click")], ["Ctrl", "Space"]]],
+            [qsTr("Move without changing the selection"), [["Ctrl", "↑↓"]]],
             [qsTr("Select with a rectangle"), [["~" + qsTr("drag on empty space")]]],
             [qsTr("Select everything"), [["Ctrl", "A"]]]
         ]},

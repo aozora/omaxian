@@ -25,6 +25,10 @@ Item {
     required property bool expanded
 
     property bool current: false
+    // The keyboard's cursor on an item that isn't selected (moved there with
+    // Ctrl+arrows, or taken out with Ctrl+Space): a thin frame shows where
+    // Ctrl+Space would act.
+    property bool cursor: false
     // Cut and not yet pasted: drawn in the colour of a disabled menu entry.
     readonly property bool cut: fileOps.cutCount > 0 && fileOps.isCut(path)
     // In a column to the left: the folder the next column is showing.
@@ -72,7 +76,7 @@ Item {
         anchors.leftMargin: 4
         anchors.rightMargin: 4
         radius: Math.min(4, theme.radius)
-        border.width: row.dropLit ? 2 : 0
+        border.width: row.dropLit ? 2 : row.cursor ? 1 : 0
         border.color: theme.accent
         color: row.current || row.dropLit ? Qt.alpha(theme.accent, 0.18)
              : row.trail ? Qt.alpha(theme.foreground, 0.08)

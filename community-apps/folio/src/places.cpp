@@ -433,6 +433,58 @@ void Places::unpin(const QString &path) {
     emit changed();
 }
 
+bool Places::movePin(const QString &path, const QString &destination) {
+    const QString fromPath = QDir::cleanPath(path);
+    const QString toPath = QDir::cleanPath(destination);
+    auto isPin = [&](const QString &candidate) {
+        return !candidate.isEmpty() && !listedUnderHome(candidate, m_home, m_hidden)
+               && QFileInfo(candidate).isDir();
+    };
+    if (fromPath == toPath || !isPin(fromPath) || !isPin(toPath))
+        return false;
+
+    // GTK may have changed its bookmarks since the sidebar last refreshed.
+    const QStringList lines = readBookmarkLines();
+    QStringList moved, kept;
+    qsizetype fromFirst = -1, toFirst = -1, toInKept = -1;
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        const QString localPath = parseBookmarkLine(lines[i]).localPath;
+        if (localPath == fromPath) {
+            if (fromFirst < 0)
+                fromFirst = i;
+            moved << lines[i];
+        } else {
+            if (localPath == toPath && toFirst < 0) {
+                toFirst = i;
+                toInKept = kept.size();
+            }
+            kept << lines[i];
+        }
+    }
+    if (fromFirst < 0 || toFirst < 0)
+        return false;
+
+    // Keep duplicate lines for the moved pin together and place them right
+    // before or after the destination's first line, leaving untouched
+    // bookmarks where they are.
+    const qsizetype insertAt = fromFirst < toFirst ? toInKept + 1 : toInKept;
+    QStringList reordered;
+    reordered.reserve(lines.size());
+    for (qsizetype i = 0; i < insertAt; ++i)
+        reordered << kept[i];
+    reordered << moved;
+    for (qsizetype i = insertAt; i < kept.size(); ++i)
+        reordered << kept[i];
+
+    if (!writeBookmarkLines(reordered)) {
+        emit failed(tr("Couldn't save the pin order to %1.").arg(bookmarksPath()));
+        return false;
+    }
+    refreshPinned();
+    emit changed();
+    return true;
+}
+
 QVariantList Places::physicalDrives(const QList<Mount> &mounts, const QString &systemDevice) {
     QVariantList drives;
     QStringList seen;

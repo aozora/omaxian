@@ -6,7 +6,7 @@ monospace font. Can also be other
 apps' Open and Save dialogs via `folio chooser` (xdg-desktop-portal).
 
 Port of [omacom/folio](https://github.com/omacom/folio) (upstream commit
-`7e78648`, v0.8.3, pinned in `.omaxian-upstream-commit`). Full upstream docs:
+`e759cc9`, v0.8.4, pinned in `.omaxian-upstream-commit`). Full upstream docs:
 [`README.upstream.md`](README.upstream.md).
 
 This is a **standalone app**, not a Quickshell plugin. It lives under
@@ -34,7 +34,7 @@ This is a **standalone app**, not a Quickshell plugin. It lives under
 | Chooser `setDesktopFileName("folio-chooser")` only | Also `setApplicationName("folio-chooser")`; i3 floats/centers `folio-chooser` |
 | Plugin dirs may be group-writable from umask | `install.sh` runs `chmod -R go-w` so Folio's `trusted()` accepts them |
 | `QDir::mkpath(path, permissions)` for the home trash (Qt 6.10+) | `mkpathWith()` in `src/fileops.cpp`: the same call on Qt ≥ 6.10, per-level `QDir::mkdir(path, permissions)` on Excalibur's Qt 6.8 |
-| Views set `acceptedButtons: Qt.NoButton` (`Flickable` property, Qt 6.9+) | Set from `Component.onCompleted` only where the property exists (`FileListView`, grid, columns flick). On Qt 6.8 the rubber band (`Band.qml`) sets `preventStealing`, so a drag on empty space draws the band instead of flicking. Dragging a file away isn't covered by a test on 6.8 |
+| Views set `acceptedButtons: Qt.NoButton` (`Flickable` property, Qt 6.9+) | Set from `Component.onCompleted` only where the property exists (`FileListView`, grid, columns flick, sidebar). On Qt 6.8 the rubber band (`Band.qml`) sets `preventStealing`, so a drag on empty space draws the band instead of flicking. Dragging a file away isn't covered by a test on 6.8 |
 | `Band.qml` declared inside a `GridView` / `ListView` (stays on the view, not its content) | Band reparented to `view.contentItem`, so a press on empty space after scrolling starts a band rather than counting as a press on a tile. Upstream bug on every Qt; `gridBandDragDoesNotFlick` covers it |
 | `ColumnEmptyClick` (click on empty space in an ancestor or preview column) is a child of the list with `z: -1` | Reparented to `items.contentItem` and kept over the visible area, so Qt 6.8's list doesn't take the press first. `columnAncestorFolderAndEmptySpaceClicks` covers it |
 | The column view's blank-space double-click catcher is a MouseArea behind `flick` | Moved into `flick.contentItem` for the same reason; same test |

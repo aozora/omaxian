@@ -32,6 +32,7 @@
         <file alias="MediaPreview.qml">MediaPreview.qml</file>
         <file alias="MenuLine.qml">MenuLine.qml</file>
         <file alias="MountPrompt.qml">MountPrompt.qml</file>
+        <file alias="OpenWithDialog.qml">OpenWithDialog.qml</file>
         <file alias="PathBar.qml">PathBar.qml</file>
         <file alias="PdfPreview.qml">PdfPreview.qml</file>
         <file alias="PlaceMenu.qml">PlaceMenu.qml</file>
