@@ -1,0 +1,90 @@
+#!/bin/bash
+
+# omarchy:summary=Save which workspace each window is on, and move strays back
+# omarchy:group=window
+# omarchy:args=<save|restore>
+
+set -euo pipefail
+
+: "${OMARCHY_PATH:=$HOME/.local/share/omarchy}"
+SNAPSHOT="${XDG_RUNTIME_DIR:-/tmp}/omaxian-window-layout.json"
+
+usage() {
+  echo "Usage: omarchy-window-layout <save|restore>" >&2
+  exit 1
+}
+
+list_windows() {
+  i3-msg -t get_tree | jq -c '
+    def windows:
+      if .type == "workspace" then
+        .name as $ws
+        | [.. | objects | select(.window != null)
+           | {window, con: .id, class: (.window_properties.class // ""),
+              instance: (.window_properties.instance // ""), title: (.name // ""), ws: $ws}]
+      else
+        [((.nodes // []) + (.floating_nodes // []))[] | windows[]]
+      end;
+    windows'
+}
+
+# Prints "<i3 command><TAB><description>" for every window that left its saved
+# workspace. A window keeps its X id unless its app reopened it; a reopened one
+# is matched by class and instance, and only when that match is unambiguous.
+plan_moves() {
+  jq -rn --slurpfile saved "$SNAPSHOT" --argjson now "$1" '
+    def same_app($a): .class == $a.class and .instance == $a.instance;
+    def only: if length == 1 then .[0] else empty end;
+    def clean: gsub("[\t\n]"; " ");
+    $saved[0] as $old
+    | [$old[].window] as $old_ids
+    | [$now[].window] as $now_ids
+    | [$now[] | select(.window | IN($old_ids[]) | not)] as $new
+    | [$old[] | select(.window | IN($now_ids[]) | not)] as $gone
+    | [ $old[]
+        | . as $s
+        | ( first($now[] | select(.window == $s.window))
+            // ( select($s.class != "")
+                 | [$new[] | select(same_app($s))] as $cands
+                 | [$gone[] | select(same_app($s))] as $lost
+                 | ([$cands[] | select(.title == $s.title)] as $titled
+                    | [$lost[] | select(.title == $s.title)] as $twins
+                    | if ($titled | length) == 1 and ($twins | length) == 1 then $titled[0]
+                      elif ($lost | length) == 1 then ($cands | only)
+                      else empty end) ) ) as $c
+        | select($s.ws != "__i3_scratch" and $c.ws != $s.ws)
+        | {con: $c.con, from: $c.ws, to: $s.ws, class: $s.class,
+           reopened: ($c.window != $s.window)} ]
+    | unique_by(.con)[]
+    | "[con_id=\(.con)] move --no-auto-back-and-forth container to workspace \"\(.to | gsub("\\\\"; "\\\\") | gsub("\""; "\\\""))\"\t\(.class | clean): workspace \(.from | clean) -> \(.to | clean)\(if .reopened then " (window was reopened)" else "" end)"'
+}
+
+save() {
+  local windows
+  rm -f "$SNAPSHOT"
+  windows=$(list_windows)
+  (umask 077 && printf '%s\n' "$windows" >"$SNAPSHOT")
+}
+
+restore() {
+  [[ -s $SNAPSHOT ]] || return 0
+  local windows moves command description
+  windows=$(list_windows)
+  moves=$(plan_moves "$windows")
+  rm -f "$SNAPSHOT"
+  [[ -n $moves ]] || return 0
+
+  while IFS=$'\t' read -r command description; do
+    if i3-msg "$command" >/dev/null 2>&1; then
+      "$OMARCHY_PATH/bin/omarchy-monitor-log" "restored $description"
+    else
+      "$OMARCHY_PATH/bin/omarchy-monitor-log" "could not restore $description"
+    fi
+  done <<<"$moves"
+}
+
+case "${1:-}" in
+  save) save ;;
+  restore) restore ;;
+  *) usage ;;
+esac

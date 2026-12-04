@@ -33,7 +33,26 @@ detect_wm() {
 LOCK_FLAG="${XDG_RUNTIME_DIR:-/tmp}/omaxian-screen-locked"
 COMP="${HOME}/.config/i3/scripts/i3_comp"
 BAR="${HOME}/.config/i3/scripts/i3_bar"
+SINGLE_LOCK="${XDG_RUNTIME_DIR:-/tmp}/omaxian-lock.lock"
+: "${OMARCHY_PATH:=$HOME/.local/share/omarchy}"
 _picom_was_running=0
+
+log_event() {
+	"$OMARCHY_PATH/bin/omarchy-monitor-log" "i3_lock: $*" 2>/dev/null || true
+}
+
+# One lock at a time. A second run (idle timer firing over a manual lock) cannot
+# grab the screen, and its cleanup would drop the flag the first one still needs.
+# Lockers get fd 8 closed so that nothing they leave behind can block locking.
+if { exec 8>"$SINGLE_LOCK"; } 2>/dev/null && ! flock -n 8; then
+	log_event "already locked, ignoring second request"
+	exit 0
+fi
+
+# Some apps change workspace when the monitor drops and returns while locked.
+window_layout() {
+	timeout 5 "$OMARCHY_PATH/bin/omarchy-window-layout" "$1" 8>&- || log_event "window layout $1 failed"
+}
 
 mark_locked() {
 	[[ -n ${XDG_RUNTIME_DIR:-} ]] || return 0
@@ -71,17 +90,24 @@ ensure_bar() {
 
 # Always restore compositor / clear the lock flag, even if the locker fails.
 cleanup() {
+	window_layout restore
 	clear_locked
+	log_event "unlocked"
+	# Release before restarting helpers: they must not inherit or delay the lock.
+	exec 8>&-
 	start_picom
 	ensure_bar
 }
 trap cleanup EXIT
 
+window_layout save
+log_event "locking"
+
 try_xfce_screensaver() {
 	command -v xfce4-screensaver-command >/dev/null 2>&1 \
 		|| return 1
 	# Leave picom alone for XFCE's own locker.
-	xfce4-screensaver-command -l 2>/dev/null
+	xfce4-screensaver-command -l 2>/dev/null 8>&-
 }
 
 try_i3lock_omaxian() {
@@ -96,7 +122,7 @@ try_i3lock_omaxian() {
 	mark_locked
 	stop_picom
 	# Blocks until unlock (i3lock -n); cleanup trap restores picom.
-	i3lock-omaxian || return 1
+	i3lock-omaxian 8>&- || return 1
 }
 
 try_i3lock_fancy() {
@@ -107,7 +133,7 @@ try_i3lock_fancy() {
 	stop_picom
 	# Debian's i3lock-fancy ignores trailing screenshot args and uses
 	# ImageMagick `import`; it already runs `i3lock -n` (blocks until unlock).
-	i3lock-fancy
+	i3lock-fancy 8>&-
 }
 
 try_i3lock() {
@@ -115,20 +141,20 @@ try_i3lock() {
 	mark_locked
 	stop_picom
 	# -n: stay in foreground until unlock so cleanup runs afterward.
-	i3lock -n -e -f -c 1e1e2e
+	i3lock -n -e -f -c 1e1e2e 8>&-
 }
 
 try_slock() {
 	command -v slock >/dev/null 2>&1 || return 1
 	mark_locked
 	stop_picom
-	slock
+	slock 8>&-
 }
 
 try_loginctl() {
 	command -v loginctl >/dev/null 2>&1 || return 1
 	# Only useful when xss-lock / screensaver registered a session lock handler
-	loginctl lock-session 2>/dev/null
+	loginctl lock-session 2>/dev/null 8>&-
 }
 
 lock_i3_chain() {

@@ -19,6 +19,18 @@ display_state() {
 	} | md5sum | awk '{ print $1 }'
 }
 
+log_event() {
+	omarchy-monitor-log "i3_display_watch: $*" 2>/dev/null || true
+}
+
+# Connected outputs with their geometry, and the lid state.
+describe_state() {
+	{
+		xrandr --current 2>/dev/null | awk '/ connected/ { sub(/ \(.*/, ""); print }'
+		cat /proc/acpi/button/lid/LID*/state 2>/dev/null | awk '{ print "lid " $2 }'
+	} | paste -sd ';' -
+}
+
 # One watcher per login. pgrep -fc races on reload; flock does not.
 watch_lock="${XDG_RUNTIME_DIR:-/tmp}/omaxian-display-watch.lock"
 exec 9>"$watch_lock"
@@ -34,7 +46,9 @@ while sleep 2; do
 	# i3_lock holds this while the locker is up. Applying xrandr mid-lock
 	# (or the instant of unlock) has crashed Quickshell's I3 monitor refresh.
 	if [[ -e $lock_flag ]]; then
-		last=$(display_state)
+		cur=$(display_state)
+		[[ $cur == "$last" ]] || log_event "change while locked, not applying: $(describe_state)"
+		last=$cur
 		changes=0
 		continue
 	fi
@@ -50,12 +64,16 @@ while sleep 2; do
 	# that crashes Quickshell 0.3.0's I3 monitor refresh — back off until it
 	# holds still.
 	if (( ++changes > 3 )); then
-		(( changes == 4 )) && echo "i3_display_watch: topology unstable — backing off" >&2
+		if (( changes == 4 )); then
+				echo "i3_display_watch: topology unstable — backing off" >&2
+				log_event "topology unstable, backing off: $(describe_state)"
+			fi
 		last=$cur
 		sleep 8
 		continue
 	fi
 
+	log_event "change detected, applying: $(describe_state)"
 	omarchy-monitor-apply
 	"$idir/scripts/i3_workspaces.sh"
 	"$idir/scripts/i3_bar"
@@ -64,4 +82,5 @@ while sleep 2; do
 	# `xrandr --current`, so sampling before it guarantees a redundant re-apply
 	# (and its RandR events) next cycle.
 	last=$(display_state)
+	log_event "applied: $(describe_state)"
 done
