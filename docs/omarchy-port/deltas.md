@@ -383,6 +383,18 @@ apply unless replaced here.
 | `plugins/services/nightlight/Service.qml`, `bin/omarchy-toggle-nightlight` | `omarchy-runs-hyprsunset` | `redshift` | `local` | **keep** | |
 | `bin/omarchy-shell`, `bin/omarchy-default-editor`, `bin/omarchy-launch-floating-terminal-with-presentation` | `lock wake`; Grok Build label; `OOMPolicy` | port version | — | **keep** | |
 
+## 4.6.0 (2026-12-05)
+
+Impact note: [v4_6_0.md](v4_6_0.md). Rows from earlier sections still apply
+unless replaced here.
+
+| File | Upstream | Omaxian | Transform | Status | Notes |
+|---|---|---|---|---|---|
+| `bin/omarchy-weather-location` | IP auto-detect through `geo.omarchy.org` | `wttr.in` | `local` | **keep** | `--country` merged. |
+| `shell.qml` | `effectiveBarConfig()` placement in `syncPluginWidgets` | merged | — | **converged** | |
+| `plugins/bar/widgets/KeyboardLayout.qml` | `hyprctl switchxkblayout --` | port version | `T3` | **keep** | |
+| `bin/omarchy-audio-tuning` | persists the tuned default sink | stub | — | **keep** | |
+
 ## Not ported (absent from omaxian by decision — not a divergence to track)
 
 `plugins/{lock,background,clipboard,notifications,image-picker,dev-gallery}`,
