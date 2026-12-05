@@ -1,9 +1,9 @@
 # Pre-built binary for install.sh (see community-apps/lib/prebuilt.sh).
 # Written by .github/workflows/community-apps.yml — do not edit by hand.
-url=https://github.com/aozora/omaxian/releases/download/apps-8dd1b71/checkmate-8dd1b71-x86_64-linux.tar.gz
-sha256=2f01fcf6c5c829f8a104a36ff79b4a057f2524a8a36628f886fa80dc58b5878a
-tree=8dd1b71aeb5a741dc1cf68f9c9133460ac2eff63
-src=ea7a01c3f30abbbb07dc53c218852c2be4e1d6183786469b9315b6cba33cd83b
-bin=checkmate-8dd1b71-x86_64-linux/checkmate
+url=https://github.com/aozora/omaxian/releases/download/apps-edd1897/checkmate-edd1897-x86_64-linux.tar.gz
+sha256=bf7aedb1f95215ea2d17782c4b9b78afd3c58ae42a4d8421620c9dfdef51a60a
+tree=edd18979f61bae8a1686ec4139e14501f2512f48
+src=dc4675f7637131bb1e14613e770b10766c413f0a37239d488b95ef2b14861d8e
+bin=checkmate-edd1897-x86_64-linux/checkmate
 arch=x86_64
 qt=6.8
