@@ -44,7 +44,7 @@ REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # Upstream Omarchy is not vendored — it is cloned into omarchy-quattro/ (pinned).
 # Override either with an env var: OMARCHY_UPSTREAM_URL=… OMARCHY_UPSTREAM_REF=…
 UPSTREAM_URL="${OMARCHY_UPSTREAM_URL:-https://github.com/omacom/omarchy.git}"
-UPSTREAM_REF="${OMARCHY_UPSTREAM_REF:-v4.6.0-rc3}"
+UPSTREAM_REF="${OMARCHY_UPSTREAM_REF:-v4.6.0}"
 # Since 4.6 the stock wallpapers live in their own repository.
 BACKGROUNDS_URL="${OMARCHY_BACKGROUNDS_URL:-https://github.com/omacom/omarchy-themes-backgrounds.git}"
 BACKGROUNDS_REF="${OMARCHY_BACKGROUNDS_REF:-v2026.11.30}"
