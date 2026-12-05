@@ -1,9 +1,9 @@
 # Pre-built binary for install.sh (see community-apps/lib/prebuilt.sh).
 # Written by .github/workflows/community-apps.yml — do not edit by hand.
-url=https://github.com/aozora/omaxian/releases/download/apps-99b69ff/flowtunes-99b69ff-x86_64-linux.tar.gz
-sha256=fbac0c2d8b589b9d7bdaaa454f37447ec1e7de39e51d159b5c3d99b58a6a48c8
-tree=99b69ff96fff6fde416a508d5a597d151ddb23b9
-src=5ab4d3ac3fd70489c9394908eda76469e32932ca4e69cf157195d50a7bc6dd7f
-bin=flowtunes-99b69ff-x86_64-linux/flowtunes
+url=https://github.com/aozora/omaxian/releases/download/apps-edd1897/flowtunes-edd1897-x86_64-linux.tar.gz
+sha256=3f2e7eeb2f0442d3a4277b74c2a184e61f6d434e85e44680f2524fbf3e46ffd4
+tree=edd18979f61bae8a1686ec4139e14501f2512f48
+src=fb531c64ed1b8bb434e9780c08b7cafe4a5e72c8427480ea243bf7b9356ebe23
+bin=flowtunes-edd1897-x86_64-linux/flowtunes
 arch=x86_64
 qt=6.8

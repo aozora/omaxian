@@ -1,9 +1,9 @@
 # Pre-built binary for install.sh (see community-apps/lib/prebuilt.sh).
 # Written by .github/workflows/community-apps.yml — do not edit by hand.
-url=https://github.com/aozora/omaxian/releases/download/apps-aa86863/omawrite-aa86863-x86_64-linux.tar.gz
-sha256=d1499969287d42ff7255307f4d4958438e3ae688d14d970255105d730c5d1959
-tree=aa868631238234b325f941b57827b057a06a367b
-src=9e2e33584a64d5edf152cb172c486117cd6a24cb532d6d35e2427a4ffb0f5ecb
-bin=omawrite-aa86863-x86_64-linux/omawrite
+url=https://github.com/aozora/omaxian/releases/download/apps-edd1897/omawrite-edd1897-x86_64-linux.tar.gz
+sha256=210ce89b484576c83f070e39e18bc23c93a6ec8bb4abae3bdbc9f14597cad7c1
+tree=edd18979f61bae8a1686ec4139e14501f2512f48
+src=53e276855a848a4a663a8bde0464c50f9db543649ec7fe0678ec1b9a03292bdb
+bin=omawrite-edd1897-x86_64-linux/omawrite
 arch=x86_64
 qt=6.8
