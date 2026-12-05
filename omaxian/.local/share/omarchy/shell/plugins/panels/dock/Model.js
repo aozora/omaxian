@@ -17,7 +17,18 @@ var DEFAULT_SETTINGS = {
     cornerRadius: 0,
     islandGap: 0,
     runningIndicator: "dot",
-    autoHide: false
+    visibility: "always"
+}
+
+// When the dock is out: always, until the workspace on its screen has a window,
+// or only while the pointer is at its edge. A config from before this setting
+// says auto-hide instead, which hid it always.
+var VISIBILITIES = ["always", "first-app", "hidden"]
+
+function normalizeVisibility(value, autoHide) {
+    var visibility = String(value || "").trim().toLowerCase()
+    if (VISIBILITIES.indexOf(visibility) >= 0) return visibility
+    return parseBool(autoHide, false) ? "hidden" : DEFAULT_SETTINGS.visibility
 }
 
 function normalizeHex(value) {
@@ -86,7 +97,7 @@ function normalizeSettings(source) {
         cornerRadius: cornerRadius,
         islandGap: parseIntClamped(s.islandGap, DEFAULT_SETTINGS.islandGap, 0, 48),
         runningIndicator: parseRunningIndicator(s.runningIndicator),
-        autoHide: parseBool(s.autoHide, DEFAULT_SETTINGS.autoHide)
+        visibility: normalizeVisibility(s.visibility, s.autoHide)
     }
 }
 
@@ -111,7 +122,8 @@ function sparseFromObject(source) {
     }
     if (s.islandGap !== undefined) out.islandGap = parseIntClamped(s.islandGap, DEFAULT_SETTINGS.islandGap, 0, 48)
     if (s.runningIndicator !== undefined) out.runningIndicator = parseRunningIndicator(s.runningIndicator)
-    if (s.autoHide !== undefined) out.autoHide = parseBool(s.autoHide, DEFAULT_SETTINGS.autoHide)
+    if (s.visibility !== undefined || s.autoHide !== undefined)
+        out.visibility = normalizeVisibility(s.visibility, s.autoHide)
     return out
 }
 
@@ -161,6 +173,7 @@ function sparseFromTomlFlat(flat) {
     if (f["dock.rounded-corners"] !== undefined) src.roundedCorners = f["dock.rounded-corners"]
     if (f["dock.island-gap"] !== undefined) src.islandGap = f["dock.island-gap"]
     if (f["dock.running-indicator"] !== undefined) src.runningIndicator = f["dock.running-indicator"]
+    if (f["dock.visibility"] !== undefined) src.visibility = f["dock.visibility"]
     if (f["dock.auto-hide"] !== undefined) src.autoHide = f["dock.auto-hide"]
     return sparseFromObject(src)
 }
@@ -185,7 +198,7 @@ function settingsToTomlFlat(settings) {
         "dock.corner-radius": String(s.cornerRadius),
         "dock.island-gap": String(s.islandGap),
         "dock.running-indicator": s.runningIndicator,
-        "dock.auto-hide": s.autoHide ? "true" : "false"
+        "dock.visibility": s.visibility
     }
 }
 
@@ -194,7 +207,7 @@ function serializeTomlFlat(flat) {
     var keys = [
         "full-width", "hover-animation", "background", "opacity",
         "icon-size", "hover-scale", "corner-radius", "island-gap",
-        "running-indicator", "auto-hide"
+        "running-indicator", "auto-hide", "visibility"
     ]
     var lines = [
         "# Omaxian dock appearance. Themes ship this as dock.toml;",
@@ -235,7 +248,7 @@ function upsertToml(raw, updates) {
         cornerRadius: "dock.corner-radius",
         islandGap: "dock.island-gap",
         runningIndicator: "dock.running-indicator",
-        autoHide: "dock.auto-hide"
+        visibility: "dock.visibility"
     }
     var normalized = normalizeSettings(applySparse(DEFAULT_SETTINGS, camel))
     var fullFlat = settingsToTomlFlat(normalized)
@@ -243,6 +256,8 @@ function upsertToml(raw, updates) {
         var tk = keyMap[ck]
         if (tk) flat[tk] = fullFlat[tk]
     }
+    // The newer key replaces the old one in a file that is written again.
+    if (camel.visibility !== undefined) delete flat["dock.auto-hide"]
     return serializeTomlFlat(flat)
 }
 

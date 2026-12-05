@@ -367,16 +367,15 @@ private slots:
                 {"z", QJsonObject{{"kind", "image"}, {"name", "Z"}, {"unit", "active"}, {"endpoint", "http://127.0.0.1:1/v1"}}}}}}).toJson());
         };
 
-        // With room for both, the one in use keeps running.
+        // Choosing a stopped model asks the engine to start it and make room if needed.
         status(true);
         {
             Models models(state, state + "/key", command);
             QCOMPARE(models.modelId(), QString("z"));
             models.choose("k");
             QTRY_VERIFY(!models.working());
-            QCOMPARE(asked(), QByteArrayList{"start k"});
+            QCOMPARE(asked(), QByteArrayList{"start --make-room k"});
         }
-        // Without it, the one in use makes way first.
         QFile::remove(dir.path() + "/asked");
         QSettings().remove("model");
         status(false);
@@ -385,7 +384,7 @@ private slots:
             QCOMPARE(models.modelId(), QString("z"));
             models.choose("k");
             QTRY_VERIFY(!models.working());
-            QCOMPARE(asked(), (QByteArrayList{"stop z", "start k"}));
+            QCOMPARE(asked(), QByteArrayList{"start --make-room k"});
         }
         QSettings().remove("model");
     }
@@ -444,7 +443,7 @@ private slots:
             QVERIFY(models.error().isEmpty());
             QFile asked(dir.path() + "/asked");
             QVERIFY(asked.open(QIODevice::ReadOnly));
-            QVERIFY(asked.readAll().split('\n').contains("start k"));
+            QVERIFY(asked.readAll().split('\n').contains("start --make-room k"));
         }
     }
 
@@ -572,6 +571,10 @@ private slots:
         found = Models::discover(json(q("{'models': {'z': {'kind': 'image', 'name': 'Z', 'unit': 'installing', 'error': 'The download stopped', 'install': {'phase': 'failed'}}}}")), {}, true);
         QCOMPARE(found.setupPhase, QString("failed"));
         QCOMPARE(found.reason, QString("The download stopped"));
+
+        // urllib's words for a dead network are said plainly instead.
+        found = Models::discover(json(q("{'models': {'z': {'kind': 'image', 'name': 'Z', 'unit': 'installing', 'error': '<urlopen error [Errno -3] Temporary failure in name resolution>', 'install': {'phase': 'failed'}}}}")), {}, true);
+        QCOMPARE(found.reason, QString("Couldn't reach the internet. Check the connection and try again."));
     }
 
     void theLibraryListsEveryMediaModelAndWhatItTakes() {
@@ -653,7 +656,7 @@ private slots:
         QCOMPARE(models.blockers(), QStringList{"Qwen3.8 27B"});
         models.startModel("z");
         QTRY_VERIFY(!models.working());
-        QCOMPARE(asked(), (QByteArrayList{"stop qwen", "start z"}));
+        QCOMPARE(asked(), QByteArrayList{"start --make-room z"});
 
         // With room to spare, it simply starts.
         QFile::remove(dir.path() + "/asked");
@@ -662,6 +665,45 @@ private slots:
         models.startModel("z");
         QTRY_VERIFY(!models.working());
         QCOMPARE(asked(), QByteArrayList{"start z"});
+        QSettings().remove("model");
+    }
+
+    void discreteGpuReportsFreeVramInsteadOfRam() {
+        const Models::Memory parsed = Models::parseNvidiaSmi("24463, 24043\n");
+        QVERIFY(parsed.vram);
+        QCOMPARE(parsed.total, 23.9);
+        QCOMPARE(parsed.free, 23.5);
+        // Multiple cards without an engine-selected device are left to status.json.
+        QCOMPARE(Models::parseNvidiaSmi("8151, 4096\n24463, 24043\n").total, 0.0);
+
+        QTemporaryDir dir;
+        const QString state = dir.path() + "/state";
+        QDir().mkpath(state);
+        write(state + "/status.json", q("{'ram_total_gib': 125.2, 'vram_total_gib': 23.9, 'vram_free_gib': 2.0, 'vram_device': 'GPU-1111', 'models': {"
+                                        "'inkling': {'kind': 'text', 'memory_kind': 'vram', 'name': 'Inkling 2 Mini', 'unit': 'active', 'observed': {'ram_used_gib': 1.9, 'gpu_used_gib': 22.9}},"
+                                        "'ace': {'kind': 'music', 'memory_kind': 'vram', 'name': 'ACE-Step 1.5 Turbo', 'unit': 'inactive', 'fits': false, 'fit_reason': 'Not enough memory'}}}"));
+        write(state + "/list.json", q("[ {'id': 'inkling', 'kind': 'text', 'available': true, 'memory_gib': 23.3, 'memory_kind': 'vram'},"
+                                      "{'id': 'ace', 'kind': 'music', 'name': 'ACE-Step 1.5 Turbo', 'available': true, 'memory_gib': 8, 'memory_kind': 'vram'}]"));
+        write(dir.path() + "/meminfo", "MemTotal:       131072000 kB\nMemAvailable:   117440512 kB\n");
+        const QString fakeSmi = dir.path() + "/nvidia-smi";
+        write(fakeSmi, "#!/bin/sh\necho '24463, 1024'\n");
+        QFile::setPermissions(fakeSmi, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+
+        Models models(state, state + "/key", dir.path() + "/no-engine");
+        models.setMeminfoPath(dir.path() + "/meminfo");
+        models.setVramCommand(fakeSmi);
+        QVERIFY(models.memoryIsVram());
+        QCOMPARE(models.memoryTotal(), 23.9);
+        QTRY_COMPARE(models.memoryFree(), 1.0);
+        QCOMPARE(models.blockers(), QStringList{"Inkling 2 Mini"});
+        QCOMPARE(models.library().value("ace").toMap().value("needs").toDouble(), 8.0);
+        QVERIFY(!models.library().value("ace").toMap().value("fits").toBool());
+
+        // When Inkling stops and VRAM frees up, free VRAM updates live.
+        write(fakeSmi, "#!/bin/sh\necho '24463, 24043'\n");
+        models.readMemory();
+        QTRY_COMPARE(models.memoryFree(), 23.5);
+        QVERIFY(models.library().value("ace").toMap().value("fits").toBool());
         QSettings().remove("model");
     }
 

@@ -16,6 +16,7 @@ APPS_DIR="$REPO_DIR/community-apps"
 
 # Apps Omaxian publishes a pre-built payload for. disktree pins upstream's
 # release instead (its Omaxian changes are packaging-only).
+# omamail installs upstream's release binary from its own install.sh.
 # omarchy-local-ai is a Python tree: CI packages that tree, it does not compile.
 CI_APPS=(aether cards checkmate fantasi flowtunes folio hype monologue omacalc omacut omarchy-local-ai omarchy-meeting-recorder omareel omaview omawrite plain signed)
 

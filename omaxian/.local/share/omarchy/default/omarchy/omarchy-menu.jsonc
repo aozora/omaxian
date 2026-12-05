@@ -26,8 +26,6 @@
   "learn.omarchy": {"icon": "", "label": "Omarchy", "action": "omarchy-launch-webapp 'https://omarchy.org/manual/'"},
   "learn.debian": {"icon": "󰣚", "label": "Debian", "action": "omarchy-launch-webapp 'https://wiki.debian.org/'"},
   "learn.devuan": {"icon": "", "label": "Devuan", "action": "omarchy-launch-webapp 'https://www.devuan.org/os/documentation'"},
-  "learn.neovim": {"icon": "", "label": "Neovim", "action": "omarchy-launch-webapp 'https://www.lazyvim.org/keymaps'"},
-  "learn.bash": {"icon": "󱆃", "label": "Bash", "action": "omarchy-launch-webapp 'https://devhints.io/bash'"},
   "learn.community": {"icon": "󰙯", "label": "Community", "action": "omarchy-launch-discord-community"},
 
   // Trigger

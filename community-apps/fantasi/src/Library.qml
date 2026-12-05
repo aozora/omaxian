@@ -61,7 +61,8 @@ Popup {
         return (room.length === 1 ? qsTr("%1 is using %2 GB") : qsTr("%1 are using %2 GB")).arg(names(room)).arg(gb(gib))
     }
     function needLine(row) {
-        return qsTr("Needs %1 GB RAM (%2 GB is free)").arg(gb(row.needs)).arg(gb(Math.floor(models.memoryFree)))
+        return (models.memoryIsVram ? qsTr("Needs %1 GB VRAM (%2 GB is free)") : qsTr("Needs %1 GB RAM (%2 GB is free)"))
+            .arg(gb(row.needs)).arg(gb(Math.floor(models.memoryFree)))
     }
     // The engine's reason a model isn't for this machine, said plainly.
     function why(reason) {
@@ -74,17 +75,14 @@ Popup {
     }
     function progress(row) {
         const parts = [qsTr("%1 of %2").arg(size(row.doneBytes)).arg(size(row.totalBytes))]
-        if (row.rateBytes > 0) {
+        if (row.rateBytes > 0)
             parts.push(qsTr("%1/s").arg(size(row.rateBytes)))
-            const minutes = Math.round((row.totalBytes - row.doneBytes) / row.rateBytes / 60)
-            parts.push(minutes >= 1 ? qsTr("about %Ln minutes left", "", minutes) : qsTr("less than a minute left"))
-        }
         return parts.join(" · ")
     }
     // What a row says under its name.
     function detail(row) {
         switch (row.state) {
-        case "running": return row.held > 0 ? qsTr("Using %1 GB RAM").arg(gb(row.held)) : qsTr("Running")
+        case "running": return row.held > 0 ? (models.memoryIsVram ? qsTr("Using %1 GB VRAM") : qsTr("Using %1 GB RAM")).arg(gb(row.held)) : qsTr("Running")
         case "starting": return qsTr("Starting…")
         case "stopping": return qsTr("Stopping…")
         case "removing": return qsTr("Removing…")
@@ -136,7 +134,7 @@ Popup {
                 }
                 Label {
                     visible: models.memoryTotal > 0
-                    text: qsTr("%1 GB free of %2 GB").arg(root.gb(models.memoryFree)).arg(root.gb(models.memoryTotal))
+                    text: (models.memoryIsVram ? qsTr("%1 GB VRAM free of %2 GB") : qsTr("%1 GB free of %2 GB")).arg(root.gb(models.memoryFree)).arg(root.gb(models.memoryTotal))
                     font.pixelSize: 13
                     color: root.muted
                 }
@@ -305,7 +303,11 @@ Popup {
                                     // Mirrored with the layout, whichever script the text starts in.
                                     horizontalAlignment: Text.AlignLeft
                                     visible: text !== ""
-                                    wrapMode: Text.WordWrap
+                                    // An engine error can carry an image digest, a word
+                                    // too long for the row, so it breaks anywhere.
+                                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                    maximumLineCount: 4
+                                    elide: Text.ElideRight
                                     font.pixelSize: 12
                                     color: entry.row.state === "failed" ? root.danger
                                          : ["stopped", "offer"].indexOf(entry.row.state) >= 0 && !entry.row.fits ? root.warning : root.muted

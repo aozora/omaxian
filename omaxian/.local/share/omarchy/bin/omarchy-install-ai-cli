@@ -23,14 +23,8 @@ claude | codex | grok | opencode | copilot | crush | cursor-agent | agy | muse |
   ;;
 esac
 
-# An account dispatcher isn't the CLI itself, so its directory doesn't count.
-agent_path=""
-IFS=: read -r -a dirs <<<"$PATH"
-for dir in "${dirs[@]}"; do
-  [[ $dir == "$HOME/.local/share/omarchy/agent-accounts/bin" ]] || agent_path+="${agent_path:+:}$dir"
-done
-
-if PATH=$agent_path type -P "$agent" >/dev/null; then
+# An account dispatcher isn't the CLI itself, this home's or not.
+if type -aP "$agent" | grep -qvF /omarchy/agent-accounts/bin/; then
   if [[ $mode == "install" ]]; then
     omarchy-agent-account-dispatch "$agent"
     omarchy-agent-instructions "$agent" >/dev/null || true

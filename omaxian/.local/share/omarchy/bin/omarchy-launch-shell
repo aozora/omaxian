@@ -155,7 +155,8 @@ run_shell() {
 	# log-prefix process: both, and every app quickshell spawns, would
 	# otherwise inherit it and keep the lock held after this supervisor dies —
 	# the "lock held but shell dead" state the next login has to reclaim.
-	QS_DISABLE_FILE_WATCHER=1 QS_NO_RELOAD_POPUP=1 \
+	MALLOC_CONF="${MALLOC_CONF:-narenas:2,tcache_max:4096,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,thp:never}" \
+		QS_DISABLE_FILE_WATCHER=1 QS_NO_RELOAD_POPUP=1 \
 		quickshell -n -p "$CONFIG_DIR" 8>&- \
 		> >(prefix_ts >>"$LOG" 8>&-) 2>&1 &
 	shell_pid=$!

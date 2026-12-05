@@ -364,7 +364,6 @@ README (or Menu → Setup → Plugins).
 | [System Monitor](community-plugins/harshith.system-monitor/) | Low-overhead `/proc`/`/sys` dashboard |
 | [Speaker Calibrator (PulseAudio)](community-plugins/omaxian-speaker-pulseaudio-calibrator/) | Mic-based parametric speaker tuning (PulseAudio) |
 | [Speaker Calibrator (PipeWire)](community-plugins/omaxian-speaker-pipewire-calibrator/) | Same upstream, PipeWire-only port |
-| [Omamail](community-plugins/omamail/) | Gmail / HEY / JMAP / IMAP client with Rust backend |
 | [Voxtype Aura](community-plugins/io.github.adamcbrewer.voxtype-aura/) | Voxtype dictation overlay |
 | [Calculator](community-plugins/io.github.canclini.calculator/) | Spotlight-style quick calculator |
 | [Bose QC Ultra](community-plugins/io.github.borferkic.bose/) | Bose headphone battery, modes, ANC and EQ |
@@ -398,6 +397,7 @@ Standalone Omarchy apps (GTK/Qt/…, not Quickshell plugins) live in
 | [Checkmate](community-apps/checkmate/) | 3D chess for one or two players |
 | [Aether](community-apps/aether/) | Theme maker: extract a palette from a wallpaper and apply it as an Omarchy theme |
 | [omarchy-local-ai](community-apps/omarchy-local-ai/) | Local model engine for Flowtunes and Fantasi, running models in rootless Podman on the GPU (no pairing or tailnet sharing) |
+| [Omamail](community-apps/omamail/) | Gmail / Outlook / HEY / JMAP / IMAP mail and calendar app, with a bar widget |
 | [Flowtunes](community-apps/flowtunes/) | Endless music generated on your machine; needs omarchy-local-ai |
 | [Fantasi](community-apps/fantasi/) | Image, video and music maker; needs omarchy-local-ai (only the music model has been run) |
 | [Omareel](community-apps/omareel/) | Screen recorder and editor; records X11 through the gpu-screen-recorder Flatpak, and its overlays cannot be kept out of the capture |

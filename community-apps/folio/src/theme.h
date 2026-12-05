@@ -24,6 +24,7 @@ class Theme : public QObject {
     Q_PROPERTY(QColor secondaryForeground READ secondaryForeground NOTIFY changed)
     Q_PROPERTY(QColor red READ red NOTIFY changed)
     Q_PROPERTY(QColor yellow READ yellow NOTIFY changed)
+    Q_PROPERTY(QColor green READ green NOTIFY changed)
     Q_PROPERTY(QColor blue READ blue NOTIFY changed)
     Q_PROPERTY(QColor magenta READ magenta NOTIFY changed)
     Q_PROPERTY(QColor cyan READ cyan NOTIFY changed)
@@ -61,6 +62,7 @@ public:
     QColor secondaryForeground() const { return m_secondaryForeground; }
     QColor red() const { return color("red"); }
     QColor yellow() const { return color("yellow"); }
+    QColor green() const { return color("green"); }
     QColor blue() const { return color("blue"); }
     QColor magenta() const { return color("magenta"); }
     QColor cyan() const { return color("cyan"); }
@@ -104,7 +106,7 @@ private:
     void recomputeColors();
     void reload();
     void refreshRounding();
-    void watchShellConfig();
+    void watchFontConfigs(const QString &rearmPrefix = {});
     void readPortalTextScale();
     bool applyPortalTextScale(const QDBusVariant &value);
     qreal effectiveTextScale(qreal fixedPoints) const;
@@ -137,6 +139,5 @@ private:
     bool m_followingFont = false;
     bool m_reloadFontconfig = false;
     QFileSystemWatcher m_fontWatcher;
-    QFileSystemWatcher m_shellWatcher;
     QTimer m_fontDebounce;
 };

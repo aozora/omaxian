@@ -7,12 +7,19 @@ folio/src/FolderColumns.qml|Property "path" does not exist
 folio/src/FolderColumns.qml|Property "showHidden" does not exist
 folio/src/FolderColumns.qml|Property "sortMode" does not exist
 folio/src/FolderColumns.qml|Property "filter" does not exist
+folio/src/FolderColumns.qml|Property "foldersFirst" does not exist
 
 # Folio: KineticScroll (src/kineticscroll.h)
 folio/src/FileListView.qml|Property "target" does not exist
 folio/src/FolderGrid.qml|Property "target" does not exist
 folio/src/FolderColumns.qml|Property "target" does not exist
 folio/src/FolderColumns.qml|Property "horizontal" does not exist
+# Folio: `drags` is Main.qml's FileDrag, read through Window.window (QQuickWindow);
+# `target` is SortMenu's own property, read through its menu id (QQuickMenu).
+folio/src/FileRow.qml|Member "drags" not found on type "QQuickWindow"
+folio/src/FileTile.qml|Member "drags" not found on type "QQuickWindow"
+folio/src/SortMenu.qml|Member "target" not found on type "QQuickMenu"
+folio/src/FolioMenuItem.qml|Member "ignoreHover" not found on type "QQuickMenu"
 
 # Signed: TextItem (C++ QQuickPaintedItem)
 signed/src/PlacedItem.qml|Property "fill" does not exist

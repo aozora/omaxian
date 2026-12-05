@@ -2,8 +2,8 @@
 
 Markdown writing app with auto-save, find/replace, print, and Omarchy theme/language.
 
-Port of [omacom/omawrite](https://github.com/omacom/omawrite) 0.7.8
-(upstream commit `1c09d42`, pinned in `.omaxian-upstream-commit`). Full upstream
+Port of [omacom/omawrite](https://github.com/omacom/omawrite) 0.7.9
+(upstream commit `7c794f2`, pinned in `.omaxian-upstream-commit`). Full upstream
 docs: [`README.upstream.md`](README.upstream.md).
 
 This is a **standalone app**, not a Quickshell plugin. It lives under

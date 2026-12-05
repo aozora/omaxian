@@ -58,7 +58,7 @@ ShellRoot {
     },
     bar: {
       position: "top",
-      background: "opaque",
+      transparent: true,
       layout: {
         left: [{ id: "omarchy.menu" }, { id: "omarchy.workspaces" }],
         centerBegin: [],
@@ -167,7 +167,12 @@ ShellRoot {
     userConfigFile.setText(JSON.stringify(payload, null, 2) + "\n")
   }
 
-  readonly property var barConfig: shellConfig && Util.isPlainObject(shellConfig.bar) ? shellConfig.bar : builtinShellConfig.bar
+  function effectiveBarConfig() {
+    var config = shellConfig
+    return config && Util.isPlainObject(config.bar) ? config.bar : builtinShellConfig.bar
+  }
+
+  readonly property var barConfig: effectiveBarConfig()
   onBarConfigChanged: {
     if (bar && "barConfig" in bar)
       bar.barConfig = shell.barConfigFor(shell.activeBarManifest)
@@ -1136,11 +1141,18 @@ ShellRoot {
     }
   }
 
+  // One handler, so the order is ours: services before panels and bar widgets.
+  // Services load synchronously, and a synchronous load waits for every
+  // asynchronous one queued before it, so behind the panels and widgets they
+  // would all wait for the whole bar to compile.
   Connections {
     target: shell.pluginRegistry
     function onPluginsChanged() {
       shell.syncPluginApis()
-      if (!shell.pluginReloading) shell._syncServices()
+      if (shell.pluginReloading) return
+      shell._syncServices()
+      shell.syncPanelEntries()
+      shell.syncPluginWidgets()
     }
   }
 
@@ -1449,11 +1461,6 @@ ShellRoot {
     return out
   }
 
-  Connections {
-    target: shell.pluginRegistry
-    function onPluginsChanged() { if (!shell.pluginReloading) shell.syncPanelEntries() }
-  }
-
   Instantiator {
     model: panelEntryModel
     active: true
@@ -1506,15 +1513,12 @@ ShellRoot {
   // Each enabled plugin with kind "bar-widget" gets a Component created from
   // its manifest entry point and registered under its manifest id. Built-in
   // widgets use the same first-party manifest contract as third-party widgets.
-  Connections {
-    target: shell.pluginRegistry
-    function onPluginsChanged() { if (!shell.pluginReloading) shell.syncPluginWidgets() }
-  }
-
   property var pluginWidgetComponents: ({})
 
   function syncPluginWidgets() {
     var plugins = shell.pluginRegistry.installedPlugins
+    // Config changes can trigger a sync before the barConfig binding refreshes.
+    var placement = { bar: shell.effectiveBarConfig() }
     var seen = ({})
 
     for (var pluginId in plugins) {
@@ -1547,6 +1551,14 @@ ShellRoot {
         firstParty: !!manifest.__isFirstParty
       }
 
+      if (shell.pluginRegistry.findEntryLocation(placement, pluginId).kind !== "bar") {
+        // Keep the metadata registered, so the bar editor and plugin listings
+        // still see the widget, without compiling its QML until it is placed.
+        shell.barWidgetRegistry.register(registryKey, null, meta)
+        if (existing) shell.setPluginWidgetComponent(registryKey, null)
+        continue
+      }
+
       // A load already in flight for this URL registers itself when it
       // finishes. Starting a second one produces a second Component for the
       // same widget, and swapping a slot's component rebuilds its item —
@@ -1565,22 +1577,40 @@ ShellRoot {
       loadPluginWidget(registryKey, url, meta)
     }
 
-    // Drop registrations for plugins that are no longer present or enabled.
-    var allIds = shell.barWidgetRegistry.availableIds()
-    for (var i = 0; i < allIds.length; i++) {
-      var id = allIds[i]
-      if (!pluginWidgetComponents[id]) continue
-      if (!seen[id]) {
-        shell.barWidgetRegistry.unregister(id)
-        var next = ({})
-        for (var k in pluginWidgetComponents) if (k !== id) next[k] = pluginWidgetComponents[k]
-        pluginWidgetComponents = next
+    // Drop registrations and in-flight loads for plugins that are no longer present or enabled,
+    // including metadata-only registrations for unplaced widgets not tracked in pluginWidgetComponents.
+    var trackedIds = Object.keys(pluginWidgetComponents)
+    var registered = shell.barWidgetRegistry.widgets || ({})
+    for (var rid in registered) {
+      if (registered[rid] && registered[rid].metadata && registered[rid].metadata.source === "plugin"
+          && trackedIds.indexOf(rid) === -1)
+        trackedIds.push(rid)
+    }
+    var nextWidgets = null
+    for (var i = 0; i < trackedIds.length; i++) {
+      var id = trackedIds[i]
+      if (seen[id]) continue
+      if (shell.barWidgetRegistry.has(id)) shell.barWidgetRegistry.unregister(id)
+      if (pluginWidgetComponents[id] !== undefined) {
+        if (!nextWidgets) {
+          nextWidgets = ({})
+          for (var k in pluginWidgetComponents) nextWidgets[k] = pluginWidgetComponents[k]
+        }
+        delete nextWidgets[id]
       }
     }
+    if (nextWidgets) pluginWidgetComponents = nextWidgets
   }
 
   function unloadPluginWidgets() {
-    for (var id in pluginWidgetComponents) shell.barWidgetRegistry.unregister(id)
+    var registered = shell.barWidgetRegistry.widgets || ({})
+    var ids = Object.keys(pluginWidgetComponents)
+    for (var rid in registered) {
+      if (registered[rid] && registered[rid].metadata && registered[rid].metadata.source === "plugin"
+          && ids.indexOf(rid) === -1)
+        ids.push(rid)
+    }
+    for (var i = 0; i < ids.length; i++) shell.barWidgetRegistry.unregister(ids[i])
     pluginWidgetComponents = ({})
   }
 
@@ -1640,10 +1670,23 @@ ShellRoot {
     // asynchronous and syncPluginWidgets runs several times while the shell
     // starts, so without a marker the later passes cannot tell a load in
     // flight from one that never happened.
-    setPluginWidgetComponent(registryKey, { url: url, component: null })
+    var token = { url: url, component: null }
+    setPluginWidgetComponent(registryKey, token)
 
     var comp = Qt.createComponent(url, Component.Asynchronous)
     function finalize() {
+      if (comp.status === Component.Loading) return
+      var currentManifest = shell.pluginRegistry.installedPlugins[registryKey]
+      var stillWidget = currentManifest
+        && Array.isArray(currentManifest.kinds)
+        && currentManifest.kinds.indexOf("bar-widget") !== -1
+        && shell.pluginRegistry.isEnabled(registryKey)
+        && shell.pluginRegistry.entryPointUrl(currentManifest, "barWidget") === url
+      if (pluginWidgetComponents[registryKey] !== token || !stillWidget || shell.pluginReloading) {
+        if (pluginWidgetComponents[registryKey] === token) shell.setPluginWidgetComponent(registryKey, null)
+        comp.destroy()
+        return
+      }
       if (comp.status === Component.Ready) {
         shell.barWidgetRegistry.register(registryKey, comp, meta)
         shell.setPluginWidgetComponent(registryKey, { url: url, component: comp })
@@ -1652,6 +1695,7 @@ ShellRoot {
         // Drop the claim so a later rescan can retry.
         shell.setPluginWidgetComponent(registryKey, null)
         shell.pluginRegistry.pluginLoadFailed(registryKey, comp.errorString())
+        comp.destroy()
       }
     }
     if (comp.status === Component.Loading) {

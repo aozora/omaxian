@@ -6,7 +6,7 @@ monospace font. Can also be other
 apps' Open and Save dialogs via `folio chooser` (xdg-desktop-portal).
 
 Port of [omacom/folio](https://github.com/omacom/folio) (upstream commit
-`b1f3f4a`, v0.7.6, pinned in `.omaxian-upstream-commit`). Full upstream docs:
+`e759cc9`, v0.8.4, pinned in `.omaxian-upstream-commit`). Full upstream docs:
 [`README.upstream.md`](README.upstream.md).
 
 This is a **standalone app**, not a Quickshell plugin. It lives under
@@ -34,10 +34,15 @@ This is a **standalone app**, not a Quickshell plugin. It lives under
 | Chooser `setDesktopFileName("folio-chooser")` only | Also `setApplicationName("folio-chooser")`; i3 floats/centers `folio-chooser` |
 | Plugin dirs may be group-writable from umask | `install.sh` runs `chmod -R go-w` so Folio's `trusted()` accepts them |
 | `QDir::mkpath(path, permissions)` for the home trash (Qt 6.10+) | `mkpathWith()` in `src/fileops.cpp`: the same call on Qt ≥ 6.10, per-level `QDir::mkdir(path, permissions)` on Excalibur's Qt 6.8 |
-| Views set `acceptedButtons: Qt.NoButton` (`Flickable` property, Qt 6.9+) | Set from `Component.onCompleted` only where the property exists (`FileListView`, grid, columns flick). On Qt 6.8 the rubber band (`Band.qml`) sets `preventStealing`, so a drag on empty space draws the band instead of flicking. Dragging a file away isn't covered by a test on 6.8 |
+| Views set `acceptedButtons: Qt.NoButton` (`Flickable` property, Qt 6.9+) | Set from `Component.onCompleted` only where the property exists (`FileListView`, grid, columns flick, sidebar). On Qt 6.8 the rubber band (`Band.qml`) sets `preventStealing`, so a drag on empty space draws the band instead of flicking. Dragging a file away isn't covered by a test on 6.8 |
 | `Band.qml` declared inside a `GridView` / `ListView` (stays on the view, not its content) | Band reparented to `view.contentItem`, so a press on empty space after scrolling starts a band rather than counting as a press on a tile. Upstream bug on every Qt; `gridBandDragDoesNotFlick` covers it |
+| `ColumnEmptyClick` (click on empty space in an ancestor or preview column) is a child of the list with `z: -1` | Reparented to `items.contentItem` and kept over the visible area, so Qt 6.8's list doesn't take the press first. `columnAncestorFolderAndEmptySpaceClicks` covers it |
+| The column view's blank-space double-click catcher is a MouseArea behind `flick` | Moved into `flick.contentItem` for the same reason; same test |
 | Upstream builds the QML into a `FolioUI` module (`qrc:/FolioUI/…`, CMake only) | `folio.pro` (qmake fallback) loads the same files from `src/qml.qrc` at that path; keep it in step with `src/*.qml`, `src/*.js`. It defines `FOLIO_QMAKE`, which skips `Q_INIT_RESOURCE(qmlcache_folio_core)` (windows.cpp, previewer.cpp) |
-| Tests use `QQmlPropertyMap::create()` and a `QPointF` `QDragEnterEvent` (newer Qt) | `tests/folio_tests.cpp` uses `new QQmlPropertyMap` and `toPoint()`, so the tests compile on Qt 6.8 |
+| Tests use `QQmlPropertyMap::create()` and a `QPointF` `QDragEnterEvent` (newer Qt) | `tests/test_*.cpp` use `new QQmlPropertyMap` and `toPoint()`, so the tests compile on Qt 6.8 |
+| A tile's drag picture is retaken as soon as its zoom changes | Retaken through `Qt.callLater`: on Qt 6.8 the handler runs before the art has its new size. `fileTileZoomDragHotspotAndDropAction` covers it |
+| `text/x-nix` is known to `shared-mime-info` | Debian's lacks it, so `src/foldermodel.cpp` lists the type and the `.nix` extension as code |
+| Tests expect a `022` umask | `tests/test_helpers.h` sets it; with Debian's `002` the plugin tests' folders are group-writable and Folio won't run them |
 
 ## Requirements
 

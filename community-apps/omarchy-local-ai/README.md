@@ -6,7 +6,7 @@ your GPU, with a key-protected loopback endpoint. Apps such as Flowtunes (music)
 and Fantasi drive it through `omarchy-agent-local`.
 
 Port of [omacom/omarchy-local-ai](https://github.com/omacom/omarchy-local-ai)
-(upstream commit `1519191`, v0.18.0 packaging, pinned in
+(upstream commit `e1ade73`, v0.22.0, pinned in
 `.omaxian-upstream-commit`). Upstream docs: [`README.upstream.md`](README.upstream.md)
 and [`docs/engine.md`](docs/engine.md).
 
@@ -25,6 +25,8 @@ lives under `community-apps/` so `./scripts/deploy.sh` never copies it into `$HO
 | Podman health checks | Podman only schedules them with systemd timers, so the supervisor runs the probe itself |
 | Spark pairing (`link`, `pair`, `forget`), tailnet sharing (`share`, `network`, `share-proxy`) | Removed. Paired runtimes are refused. The code is left in `agent_local.py` to keep upstream merges small |
 | Arch package `omarchy-local-ai`; `omarchy models` dispatcher | `install.sh` copies the tree to `~/.local/share/omarchy-local-ai` and links `omarchy-local-ai`, `omarchy-agent-local` and `omarchy-models` in `~/.local/bin` |
+| Runtime images pull through `registry.omarchy.org` (or `ai.omarchy.cn` when `/etc/omarchy/region` is `cn`) before `ghcr.io` | Code unchanged, but Debian's Podman 5.4 does not read `CONTAINERS_REGISTRIES_CONF_OVERRIDE`, so pulls go to `ghcr.io` even when the log names a mirror. Image metadata is still asked of the mirror first |
+| `tests/test_mirror_registry.py` | The Quadlet `Pull=never` test checks the supervisor's `podman run --pull=never` instead |
 | `tests/engine-test.sh` | Same file, which now keeps going after a failed check and compares the failures with `tests/omaxian-expected-failures.txt` (the pair unit). Checks for Quadlet output, tailnet sharing and `systemd-run` were changed or removed. `tests/omaxian-test.sh` covers the supervisor against real Podman |
 
 ## Requirements

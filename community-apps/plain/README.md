@@ -5,7 +5,7 @@ keys (Ctrl+S / Z / F), Omarchy theme and language. Atomic saves, symlink-safe,
 UTF-8 only. Upstream 0.4.x adds a folder sidebar (Ctrl+B), rename/duplicate
 in the files, and related editor polish.
 
-Port of [omacom/plain](https://github.com/omacom/plain) **0.4.1**
+Port of [omacom/plain](https://github.com/omacom/plain) **0.4.2**
 (upstream commit `7ad163e`, pinned in `.omaxian-upstream-commit`). Full upstream
 docs: [`README.upstream.md`](README.upstream.md).
 

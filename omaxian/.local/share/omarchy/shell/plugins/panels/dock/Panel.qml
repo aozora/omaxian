@@ -4,6 +4,7 @@
 
 import QtQuick
 import Quickshell
+import Quickshell.I3
 import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
@@ -52,7 +53,9 @@ Item {
   readonly property int cornerRadius: settings.cornerRadius
   readonly property int islandGap: settings.islandGap
   readonly property string runningIndicator: settings.runningIndicator
-  readonly property bool autoHide: settings.autoHide
+  readonly property string visibility: settings.visibility
+  // Whether the dock can leave the screen at all.
+  readonly property bool autoHide: visibility !== "always"
   // Thickness around icons; scales with configured icon size.
   readonly property int dockSize: iconSize + Style.space(20)
   readonly property int reservedHeight: dockSize + islandGap * 2
@@ -65,7 +68,21 @@ Item {
   readonly property bool dockHovered: dockHoverCount > 0
   property bool hideHold: false
 
-  readonly property bool dockShown: !autoHide || editMode || dockHovered || hideHold
+  // Hover, the hide delay or edit mode keep a hiding dock out.
+  readonly property bool heldOut: editMode || dockHovered || hideHold
+  // The dock sits at the bottom, and moves to the top while the bar is there.
+  readonly property bool atTop: !!(root.shell && root.shell.bar && root.shell.bar.position === "bottom")
+
+  // Whether the workspace showing on this screen has a window on it.
+  function screenOccupied(screenName) {
+    var workspaces = I3.workspaces.values
+    for (var i = 0; i < workspaces.length; i++) {
+      var workspace = workspaces[i]
+      if (!workspace.active || !workspace.monitor || workspace.monitor.name !== screenName) continue
+      return I3Windows.windows.some(function(win) { return win.workspace === workspace.name })
+    }
+    return false
+  }
 
   function setDockHovered(on) {
     if (on) {
@@ -436,8 +453,12 @@ Item {
       window: dockWindow
     }
 
+    readonly property bool dockShown: root.visibility === "always" || root.heldOut
+      || (root.visibility === "first-app" && !root.screenOccupied(screen ? screen.name : ""))
+
     anchors {
-      bottom: true
+      top: root.atTop
+      bottom: !root.atTop
       left: true
       right: true
     }
@@ -445,12 +466,16 @@ Item {
     implicitHeight: root.reservedHeight
     // Autohide parks almost off-screen (2px peek for hover-reveal) and drops
     // the strut so tiled windows use the full height.
-    exclusionMode: root.dockShown ? ExclusionMode.Auto : ExclusionMode.Ignore
-    margins.bottom: root.dockShown ? 0 : -(root.reservedHeight - 2)
+    exclusionMode: dockWindow.dockShown ? ExclusionMode.Auto : ExclusionMode.Ignore
+    margins.top: root.atTop && !dockWindow.dockShown ? -(root.reservedHeight - 2) : 0
+    margins.bottom: !root.atTop && !dockWindow.dockShown ? -(root.reservedHeight - 2) : 0
     color: "transparent"
     surfaceFormat.opaque: false
     mask: (!root.fullWidth || root.islandGap > 0) ? pillMask : null
 
+    Behavior on margins.top {
+      NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+    }
     Behavior on margins.bottom {
       NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
     }
@@ -533,7 +558,7 @@ Item {
             height: root.iconSize
             z: dragArea.dragging ? 10 : (dragArea.containsMouse ? 5 : 0)
 
-            transformOrigin: Item.Bottom
+            transformOrigin: root.atTop ? Item.Top : Item.Bottom
             scale: (root.hoverAnimation && dragArea.containsMouse && !dragArea.dragging && !root.editMode)
               ? root.hoverScale : 1.0
             Behavior on scale {
@@ -591,8 +616,7 @@ Item {
               radius: width / 2
               color: cell.modelData.urgent ? Commons.Color.urgent : Commons.Color.accent
               anchors.horizontalCenter: parent.horizontalCenter
-              anchors.bottom: parent.bottom
-              anchors.bottomMargin: -Style.space(6)
+              y: root.atTop ? -Style.space(6) : parent.height + Style.space(6) - height
             }
 
             Rectangle {
@@ -602,8 +626,7 @@ Item {
               radius: height / 2
               color: cell.modelData.urgent ? Commons.Color.urgent : Commons.Color.accent
               anchors.horizontalCenter: parent.horizontalCenter
-              anchors.bottom: parent.bottom
-              anchors.bottomMargin: -Style.space(4)
+              y: root.atTop ? -Style.space(4) : parent.height + Style.space(4) - height
             }
 
             MouseArea {

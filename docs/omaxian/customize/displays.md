@@ -53,6 +53,17 @@ state changes, then restarts the bar launcher. After apply, workspaces are
 and looks like a session crash. Hotplug is the watcher; Control Panel still
 calls apply/set when you change a layout.
 
+## Lock, window workspaces and the log
+
+While the screen is locked the watcher does not apply layouts. `i3_lock` runs
+one lock at a time, records each window's workspace when it locks
+(`omarchy-window-layout save`) and moves strays back on unlock (`restore`). A
+window its app closed and reopened is matched by class and instance, and left
+alone when that is ambiguous.
+
+Layout changes, locks, unlocks and restored windows are logged to
+`~/.local/state/omarchy/monitor/display.log`.
+
 ## Workspace keys
 
 Stay on the **current output** unless noted.

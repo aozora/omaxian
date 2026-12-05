@@ -117,7 +117,7 @@ Panel {
       return
     }
     if (args.length > 0) {
-      Util.execArgv(["bash", "-c", 'out=$(omarchy-agent-account-remove --yes --agent "${@:2}" </dev/null 2>&1) || omarchy-notification-send -u critical "$1" "$out"',
+      Util.execArgv(["bash", "-c", 'out=$(omarchy-agent-account-remove --yes --agent "${@:2}" </dev/null 2>&1) || omarchy-notification-send -u critical -g 󰚩 --image "$(omarchy-agent-logo "$2")" "$1" "$out"',
                      "remove-account", Commons.I18n.t("agents.removeFailed").arg(lineName(target))].concat(args))
       return
     }
@@ -172,9 +172,12 @@ Panel {
     } else if (addStage === "") {
       for (var p = 0; p < providers.length; p++) {
         // Every line is a stop, so Ctrl+Up/Down can move it: its terminal
-        // button when it has a harness of its own, else its mark. One that
-        // doesn't hold the star offers it, and a lapsed sign-in follows.
+        // button when it has a harness of its own, else its mark. A removable
+        // line offers its delete button first (when makes aren't open), one
+        // that doesn't hold the star offers it, and a lapsed sign-in follows.
         var line = []
+        if (removable(providers[p]) && makesOpenIndex !== p)
+          line.push({ kind: "providerRemove", index: p })
         if (defaultIdFor(providers[p]) !== "" && !starred(providers[p], providers[p].account || null))
           line.push({ kind: "providerStar", index: p })
         var stop = lineStop(p)
@@ -243,7 +246,7 @@ Panel {
     if (keyRows.length === 0) return
     if (!cursorActive) {
       keyRow = clamp(keyRow, 0, keyRows.length - 1)
-      keyColumn = 0
+      keyColumn = clamp(keyColumn, 0, keyRows[keyRow].length - 1)
       cursorActive = true
       return
     }
@@ -271,7 +274,7 @@ Panel {
   // The agent a cursor stop belongs to, or -1.
   function lineOf(target) {
     if (!target) return -1
-    if (["provider", "providerSignin", "providerLaunch", "providerStar", "makeToggle", "providerDesktop",
+    if (["provider", "providerSignin", "providerLaunch", "providerStar", "providerRemove", "makeToggle", "providerDesktop",
          "localUpdate", "localShare", "localToggle", "localLogs"].indexOf(target.kind) >= 0 || target.kind.indexOf("make:") === 0) return target.index
     return -1
   }
@@ -445,11 +448,35 @@ Panel {
     { providerId: "minimax", providerName: "MiniMax", group: "moreSubscriptions" },
     { providerId: "synthetic", providerName: "Synthetic", group: "moreSubscriptions" },
     { providerId: "zai", providerName: "Z.ai", group: "moreSubscriptions" },
-    { providerId: "deepseek", providerName: "DeepSeek", group: "moreProviders" }
+    { providerId: "deepseek", providerName: "DeepSeek", group: "moreProviders" },
+    { providerId: "kimi", providerName: "Kimi", group: "", terminalLogin: true, limitsElsewhere: true }
   ]
   readonly property int addColumns: 4
   // The More list's last row, which hands any other provider to OpenCode.
   readonly property string otherInOpenCode: "opencode-other"
+
+  // China installs only offer providers reachable in mainland China in the
+  // add picker; signInProviders keeps the full set so existing sign-ins and
+  // re-authentication continue to work.
+  property string region: "global"
+  readonly property bool isChinaRegion: region === "cn"
+
+  FileView {
+    id: regionFile
+    path: Quickshell.env("OMARCHY_REGION_FILE") || "/etc/omarchy/region"
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.region = String(text() || "").trim() || "global"
+    onLoadFailed: root.region = "global"
+    onFileChanged: reload()
+  }
+
+  readonly property var cnGroupIds: ({
+    subscription: ["minimax", "zai", "kimi"],
+    provider: ["deepseek"],
+    moreSubscriptions: [],
+    moreProviders: []
+  })
 
   // The More list a More tile opened: its group's providers, and for pay as
   // you go, OpenCode's own sign-in for the rest.
@@ -458,6 +485,15 @@ Panel {
     ? [{ providerId: otherInOpenCode, providerName: Commons.I18n.t("agents.moreInOpenCode"), opencode: true }] : [])
 
   function addGroup(group) {
+    if (isChinaRegion) {
+      var ids = cnGroupIds[group] || []
+      var out = []
+      for (var i = 0; i < ids.length; i++) {
+        var match = signInProviders.find(function(p) { return p.providerId === ids[i] })
+        if (match) out.push(match)
+      }
+      return out
+    }
     return signInProviders.filter(function(p) { return p.group === group })
   }
 
@@ -500,6 +536,7 @@ Panel {
           decode_tok_s: model.decode_tok_s != null ? model.decode_tok_s : recipe.decode_tok_s,
           context: model.ctx != null ? model.ctx : recipe.context,
           memory_gib: recipe.memory_gib,
+          ram_gib: recipe.ram_gib,
           best: recipe.best === true
         }
       })
@@ -549,7 +586,7 @@ Panel {
       targetList.push({ target: line.localModel.target, name: line.providerName, vendor: line.iconId,
                         host: line.localModel.host, facts: line.localModel,
                         best: line.localModel.host === "" && line.localModel.best === true,
-                        shortfall: memoryShort(line.localModel.target, line.localModel.memory_gib, model) })
+                        shortfall: memoryShort(line.localModel.target, line.localModel.ram_gib != null ? line.localModel.ram_gib : line.localModel.memory_gib, model) })
     }
     lines.filter(function(line) { return line.localModel.host !== "" }).forEach(function(line) { offerLine(offers, line) })
     var network = localModelsService ? localModelsService.networkModels || {} : {}
@@ -568,7 +605,7 @@ Panel {
     for (var r = 0; r < recipes.length; r++)
       localOffers.push({ target: String(recipes[r].id), name: recipes[r].name || String(recipes[r].id), vendor: recipes[r].vendor || "local",
                          host: "", facts: recipes[r], recipe: recipes[r], best: recipes[r].best === true,
-                         shortfall: memoryShort(String(recipes[r].id), recipes[r].memory_gib, null) })
+                         shortfall: memoryShort(String(recipes[r].id), recipes[r].ram_gib != null ? recipes[r].ram_gib : recipes[r].memory_gib, null) })
     offers = offers.concat(sortLocalOffers(localOffers))
     var link = localModelsService && localModelsService.localModel ? localModelsService.localModel.link : null
     if (link && link.state === "available")
@@ -742,6 +779,25 @@ Panel {
     return 0.05 * share(seconds(startedMs), 10)
   }
 
+  // How far a CLI package install is, as one monotonic bar from connecting
+  // through downloading, verifying, and extracting/hooks. Creeps gently while
+  // waiting for the first event, so the bar never sits empty.
+  function cliInstallProgress(stage, done, total, startedMs, nowMs) {
+    var fraction = total > 0 ? clamp(done / total, 0, 1) : 0
+    if (stage === "downloading") return 0.05 + 0.70 * fraction
+    if (stage === "verifying") return 0.75 + 0.07 * fraction
+    if (stage === "installing") return 0.82 + 0.16 * fraction
+    if (total > 0) return clamp(fraction, 0, 0.98)
+    var elapsed = Math.max(0, (nowMs - (startedMs || nowMs)) / 1000)
+    return 0.03 + 0.09 * phaseProgress(elapsed, 10) / 0.98
+  }
+
+  function cliInstallTitle(stage) {
+    if (stage === "downloading") return Commons.I18n.t("agents.downloadingMeter")
+    if (stage === "verifying") return Commons.I18n.t("agents.verifyingMeter")
+    return Commons.I18n.t("agents.installingMeter")
+  }
+
   // How long a start or stop took last time, or a guess where none has run.
   function expectedLoadSeconds(model) {
     return Number(model && model.expected_load_seconds) || 60
@@ -756,11 +812,16 @@ Panel {
     var model = localModelState(line.localModel)
     return !!model && (["installing", "activating", "deactivating", "removing"].indexOf(model.unit) >= 0 || model.updating === true)
   })
+  readonly property bool cliInstalling: addStage === "running" && addPhase === "get" && !addFetched
   Timer {
     interval: 250
-    running: root.opened && root.localBusy
+    running: root.opened && (root.localBusy || (root.cliInstalling && root.addInstallStage === ""))
     repeat: true
-    onTriggered: root.nowMs = Date.now()
+    onTriggered: {
+      root.nowMs = Date.now()
+      if (root.cliInstalling && root.addInstallStage === "")
+        root.addInstallFill = Math.max(root.addInstallFill, root.cliInstallProgress("", 0, 0, root.addInstallStartedMs, root.nowMs))
+    }
   }
 
   // What a model on this machine offers on its line. One the catalog has
@@ -936,9 +997,10 @@ Panel {
   // The CLI's own download, when it isn't installed yet: the first sign-in
   // installs it before the browser opens.
   property bool addDownloading: false
-  property real addDoneBytes: 0
-  property real addTotalBytes: 0
   property real addRateBytes: 0
+  property string addInstallStage: ""
+  property double addInstallStartedMs: 0
+  property real addInstallFill: 0
   // Where a sign-in is, as a setup flow: getting the CLI, then signing in.
   property string addPhase: ""
   // When the download ends its bar fills to the end before the sign-in takes
@@ -956,6 +1018,9 @@ Panel {
     addFetched = false
     addStatus = status
     addDownloading = false
+    addRateBytes = 0
+    addInstallStage = ""
+    addInstallFill = 0
     addPhase = "signin"
   }
   property bool addReauth: false
@@ -996,6 +1061,10 @@ Panel {
       openOpenCodeLogin()
       return
     }
+    if (tile && tile.terminalLogin) {
+      openTerminalLogin(tile.providerId)
+      return
+    }
     if (tile && tile.signsInAs) id = tile.signsInAs
     var state = addChecks[id] || ""
     if (state === "") return
@@ -1018,6 +1087,10 @@ Panel {
     addKeyEntry = false
     addCheckingCode = false
     addDownloading = false
+    addRateBytes = 0
+    addInstallStage = ""
+    addInstallStartedMs = 0
+    addInstallFill = 0
     addPhase = ""
     addFetched = false
     addFetchTimer.stop()
@@ -1056,6 +1129,14 @@ Panel {
                    'omarchy-install-ai-cli opencode && opencode auth login && { [[ -n $(omarchy-default-agent) ]] || omarchy-default-agent --select opencode; }'])
   }
 
+  function openTerminalLogin(id) {
+    root.close()
+    if (id === "kimi") {
+      Util.execArgv(["omarchy-launch-floating-terminal-with-presentation",
+                     'omarchy-install-ai-cli kimi && kimi login && { omarchy-shell omarchy.agents showAgent kimi true >/dev/null 2>&1 || true; } && { omarchy-agent-usage-update --force kimi || true; } && { [[ -n $(omarchy-default-agent) ]] || omarchy-default-agent --select kimi; }'])
+    }
+  }
+
   function submitPaste(code) {
     if (!addProcess.running || code.trim() === "") return
     addProcess.write(code.trim() + "\n")
@@ -1077,12 +1158,21 @@ Panel {
         addKeyEntry = tagged[1] === "key"
         addCheckingCode = false
       } else if (tagged[1] === "progress") {
-        var bytes = tagged[2].split(" ")
-        addDoneBytes = Number(bytes[0]) || 0
-        addTotalBytes = Number(bytes[1]) || 0
-        addRateBytes = Number(bytes[2]) || 0
+        var parts = tagged[2].split(" ")
+        var done = Number(parts[0]) || 0
+        var total = Number(parts[1]) || 0
+        var stage = parts[3] || ""
+        var now = Date.now()
+        if (addPhase !== "get") {
+          addInstallStartedMs = now
+          addInstallFill = 0
+          nowMs = now
+        }
+        addInstallStage = stage
+        addRateBytes = Number(parts[2]) || 0
         addDownloading = true
         addPhase = "get"
+        addInstallFill = Math.max(addInstallFill, cliInstallProgress(stage, done, total, addInstallStartedMs, now))
       } else if (tagged[1] === "status") {
         // A download's progress follows its status at once; any other
         // status is the sign-in's, held while a finished download's bar fills.
@@ -1266,6 +1356,7 @@ Panel {
     else if (target.kind === "reopenSignIn") reopenSignIn()
     else if (target.kind === "providerLaunch") runLine(providers[target.index])
     else if (target.kind === "providerStar") makeDefault(providers[target.index], providers[target.index].account || null)
+    else if (target.kind === "providerRemove") deleteSelected()
     else if (target.kind === "makeToggle") openMakes(target.index)
     else if (target.kind === "providerDesktop") launchDesktop(providers[target.index])
     else if (target.kind.indexOf("make:") === 0) runLine(providers[target.index], target.kind.slice(5))
@@ -1554,10 +1645,11 @@ Panel {
     return out
   }
 
-  // The window that decides how much room is left — the fullest one, since
-  // that is what stops the next prompt.
+  // The window that decides how much room is left: the fullest of the rows,
+  // since that stops the next prompt. A model-scoped allowance only stops that
+  // model, so it rides its row without deciding.
   function bindingWindow(p) {
-    var windows = limitWindows(p)
+    var windows = displayWindows(p)
     var best = null
     for (var i = 0; i < windows.length; i++) {
       if (!best || windows[i].percent > best.percent) best = windows[i]
@@ -1681,6 +1773,9 @@ Panel {
     font.pixelSize: Style.font.bodySmall
     text: "00h 00m"
   }
+  // The share of a meter row its title takes: wide enough for the longest
+  // window name ("Claude/GPT Weekly") without eliding it.
+  readonly property real labelColumnRatio: 0.34
   readonly property real valueColumnWidth: Math.ceil(valueColumnMetrics.advanceWidth)
 
   // ------------------------------------------------------------------ spend
@@ -1889,7 +1984,11 @@ Panel {
     pointerActive = false
     keyRow = 0
     keyColumn = 0
-    Qt.callLater(function() { if (picking) pointAt("choice", "claude") })
+    Qt.callLater(function() {
+      if (!picking) return
+      var first = addGroup("subscription")[0] || addGroup("provider")[0]
+      if (first) pointAt("choice", first.providerId)
+    })
   }
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
@@ -1901,6 +2000,7 @@ Panel {
   property Item pasteFieldItem: null
   readonly property Item openFocusItem: addStage === "running" && addNeedsPaste && pasteFieldItem ? pasteFieldItem : panel.loadedContent
   onOpenedChanged: if (!opened) {
+    openRefresh.stop()
     resetProviderDrag()
     makesOpenIndex = -1
   } else {
@@ -1914,14 +2014,25 @@ Panel {
     if (usage.enabledProviders.length === 0 && !checkProcess.running) checkProcess.running = true
     nowMs = Date.now()
     if (panelFlick) panelFlick.contentY = 0
-    usage.refreshLimits()
     usage.reloadDefaults()
-    if (localModelsService) localModelsService.refreshNetwork()
+    // Defer the external usage/network refresh past the open animation so
+    // spawning omarchy-agent-usage-update doesn't compete with rendering it.
+    openRefresh.restart()
     // Whether a stopped model fits is as the engine last judged it; memory
     // freed since lets it start, so it's judged again.
     if (Object.keys(localModels).some(function(id) { return localModels[id].fits === false }))
       Util.execArgv(["omarchy-models", "status", "--write"])
     Qt.callLater(function() { if (root.openFocusItem) root.openFocusItem.forceActiveFocus() })
+  }
+
+  Timer {
+    id: openRefresh
+    interval: Math.max(16, Style.duration(220))
+    onTriggered: {
+      if (!root.opened) return
+      usage.refreshLimits()
+      if (localModelsService) localModelsService.refreshNetwork()
+    }
   }
 
   // The tailnet has no change signal, so while the panel is open the paired
@@ -2108,7 +2219,7 @@ Panel {
       // A text field keeps its own keys: Qt passes Return on after accepting
       // it, and here that would press the Cancel under the cursor too, or
       // steal letters like j/k/x from an account name.
-      blocked: root.renaming || root.deleteTarget !== null || addView.inputFocused
+      blocked: root.renaming || root.deleteTarget !== null || (!!addViewLoader.item && addViewLoader.item.inputFocused)
       onActivateRequested: root.activateSelection()
       onCloseRequested: {
         if (root.dragIndex >= 0) root.settleProviderDrag(true)
@@ -2221,10 +2332,16 @@ Panel {
             }
           }
 
-          AddView {
-            id: addView
-            visible: !root.indexShown
+          Loader {
+            id: addViewLoader
+            active: !root.indexShown
+            visible: active
             width: column.width
+            sourceComponent: Component {
+              AddView {
+                visible: !root.indexShown
+              }
+            }
           }
 
           Repeater {
@@ -2302,8 +2419,8 @@ Panel {
   component AddChoice: Item {
     id: choice
     property var entry: ({})
-    readonly property string state: root.addChecks[entry.providerId] || ""
-    readonly property bool available: !!entry.more || state === "first" || state === "additional"
+    readonly property string state: root.addChecks[entry.signsInAs || entry.providerId] || ""
+    readonly property bool available: !!entry.more || !!entry.terminalLogin || state === "first" || state === "additional"
     readonly property bool hasCursor: root.hasKey("choice", entry.providerId)
     implicitHeight: choiceBody.implicitHeight + Style.space(16)
     onHasCursorChanged: if (hasCursor) root.revealItem(choice)
@@ -2380,7 +2497,7 @@ Panel {
         model: root.picking ? [
           { group: "subscription", label: Commons.I18n.t("agents.blockSubscriptions") },
           { group: "provider", label: Commons.I18n.t("agents.blockProviders") }
-        ] : []
+        ].filter(function(b) { return root.addGroup(b.group).length > 0 }) : []
 
         Column {
           id: block
@@ -2681,15 +2798,24 @@ Panel {
       TextField {
         id: addNameField
         width: parent.width
+        rightPadding: addNameSubmit.width + addNameSubmit.inset * 2
         placeholderText: Commons.I18n.t("agents.placeholderWork")
         foreground: root.foreground
         font.family: root.fontFamily
         font.pixelSize: Style.font.body
-        onVisibleChanged: if (visible) { text = ""; forceActiveFocus() }
+        function claimFocus() { if (visible) { text = ""; forceActiveFocus() } }
+        function submit() { root.startAdd(text.trim()) }
+        onVisibleChanged: claimFocus()
+        Component.onCompleted: claimFocus()
         // Enter stops here, or the panel would press its cursor too.
-        Keys.onReturnPressed: function(event) { root.startAdd(text.trim()); event.accepted = true }
-        Keys.onEnterPressed: function(event) { root.startAdd(text.trim()); event.accepted = true }
+        Keys.onReturnPressed: function(event) { submit(); event.accepted = true }
+        Keys.onEnterPressed: function(event) { submit(); event.accepted = true }
         Keys.onEscapePressed: function(event) { root.cancelAdd(); event.accepted = true }
+
+        FieldConfirm {
+          id: addNameSubmit
+          onClicked: addNameField.submit()
+        }
       }
     }
 
@@ -2718,21 +2844,22 @@ Panel {
 
         Text {
           id: installTitle
-          width: parent.width * 0.3
+          width: parent.width * root.labelColumnRatio
           anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
-          text: Commons.I18n.t("agents.installingMeter")
+          text: root.cliInstallTitle(root.addInstallStage)
           color: root.foreground
           font.family: root.fontFamily
           font.pixelSize: Style.font.bodySmall
+          elide: Text.ElideRight
         }
 
         Meter {
           anchors.left: installTitle.right
-          anchors.right: installRate.left
-          anchors.rightMargin: Style.space(20)
+          anchors.right: installRate.text !== "" ? installRate.left : parent.right
+          anchors.rightMargin: installRate.text !== "" ? Style.space(20) : 0
           anchors.verticalCenter: parent.verticalCenter
-          value: root.addFetched ? 1 : root.addTotalBytes > 0 ? root.addDoneBytes / root.addTotalBytes : 0
+          value: root.addFetched ? 1 : root.addInstallFill
         }
 
         Text {
@@ -2741,7 +2868,7 @@ Panel {
           anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
           horizontalAlignment: Text.AlignRight
-          text: root.downloadRate(root.addRateBytes)
+          text: root.addFetched ? "" : root.downloadRate(root.addRateBytes)
           color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.bodySmall
@@ -2821,6 +2948,7 @@ Panel {
           TextField {
             id: pasteField
             width: parent.width
+            rightPadding: pasteSubmit.width + pasteSubmit.inset * 2
             placeholderText: root.addKeyEntry ? Commons.I18n.t("agents.placeholderApiKey") : Commons.I18n.t("agents.placeholderCode")
             password: true
             foreground: root.foreground
@@ -2830,10 +2958,12 @@ Panel {
             function submit() { root.submitPaste(text); text = "" }
             Keys.onReturnPressed: function(event) { submit(); event.accepted = true }
             Keys.onEnterPressed: function(event) { submit(); event.accepted = true }
-            onVisibleChanged: {
+            function syncPasteFocus() {
               root.pasteFieldItem = visible ? pasteField : null
               if (visible) forceActiveFocus()
             }
+            onVisibleChanged: syncPasteFocus()
+            Component.onCompleted: if (visible) syncPasteFocus()
             Connections {
               target: root
               function onAddStageChanged() { if (root.addStage !== "running") pasteField.text = "" }
@@ -2841,6 +2971,12 @@ Panel {
             }
             Component.onDestruction: if (root.pasteFieldItem === pasteField) root.pasteFieldItem = null
             Keys.onEscapePressed: function(event) { root.cancelAdd(); event.accepted = true }
+
+            FieldConfirm {
+              id: pasteSubmit
+              enabled: pasteField.text.trim() !== ""
+              onClicked: pasteField.submit()
+            }
           }
         }
 
@@ -2933,6 +3069,7 @@ Panel {
     onEditingNameChanged: root.renaming = editingName
 
     function startRename() {
+      root.focusKeys()
       editingName = true
       nameField.text = accountLabel
       nameField.forceActiveFocus()
@@ -2943,7 +3080,7 @@ Panel {
       if (!editingName) return
       var value = nameField.text.trim()
       editingName = false
-      root.focusKeys()
+      if (nameField.activeFocus) root.focusKeys()
       if (save && value !== "" && value !== accountLabel) {
         renamedTo = value
         root.renameAccount(provider, account, value)
@@ -3083,6 +3220,7 @@ Panel {
         anchors.right: sectionActions.left
         anchors.rightMargin: Style.space(8)
         anchors.verticalCenter: sectionName.verticalCenter
+        rightPadding: renameSave.width + renameSave.inset * 2
         foreground: root.foreground
         font.family: root.fontFamily
         font.pixelSize: Style.font.body
@@ -3095,6 +3233,15 @@ Panel {
         Keys.onEscapePressed: function(event) {
           section.finishRename(false)
           event.accepted = true
+        }
+
+        FieldConfirm {
+          id: renameSave
+          inset: Style.space(2)
+          size: Math.max(1, Math.round(nameField.height - Style.space(4)))
+          fontSize: Style.font.iconSmall
+          enabled: nameField.text.trim() !== ""
+          onClicked: section.finishRename(true)
         }
       }
 
@@ -3133,8 +3280,8 @@ Panel {
       }
 
       // The line's buttons, from the right: its terminal, its desktop app,
-      // its makes, and its star. Hidden ones take no room, but an unlit star
-      // keeps its place so the others don't move.
+      // its makes, its star, and remove. Hidden ones take no room, but an unlit
+      // star keeps its place so the others don't move.
       Row {
         id: sectionActions
         anchors.right: parent.right
@@ -3143,13 +3290,12 @@ Panel {
         spacing: Style.space(6)
 
         // Opens the coding agent made for this subscription: Codex for OpenAI,
-        // Claude Code for Anthropic. The default's line shows its star here
-        // instead until it's engaged.
+        // Claude Code for Anthropic.
         PanelActionButton {
           outlined: true
           id: sectionLaunch
           anchors.verticalCenter: parent.verticalCenter
-          visible: root.launches(section.provider) && (section.engaged || !sectionStar.on)
+          visible: root.launches(section.provider)
           iconText: "󰞷"
           tooltipText: Commons.I18n.t("agents.launchHarness").arg(root.lineName(section.provider))
           foreground: root.foreground
@@ -3293,9 +3439,9 @@ Panel {
           anchors.verticalCenter: parent.verticalCenter
           visible: root.defaultIdFor(section.provider) !== "" && !(on && section.engaged)
           readonly property bool on: root.starred(section.provider, section.account)
-          // The default's star shows only at rest, in place of its buttons;
-          // another shows when it's engaged, and keeps its place either way so
-          // the terminal button doesn't move.
+          // The default's star shows only at rest; another shows when it's
+          // engaged, and keeps its place either way so the terminal button
+          // doesn't move.
           readonly property bool shown: on || section.engaged
           opacity: shown ? 1 : 0
           enabled: shown
@@ -3308,6 +3454,23 @@ Panel {
           hasCursor: root.hasKey("providerStar", section.providerIndex)
           onHovered: function(isHovered) { if (isHovered) root.hoverAt("providerStar", section.providerIndex) }
           onClicked: root.makeDefault(section.provider, section.account)
+        }
+
+        // Opens the same confirmation as Delete / x.
+        PanelActionButton {
+          id: sectionRemove
+          outlined: true
+          anchors.verticalCenter: parent.verticalCenter
+          visible: section.engaged && !section.makesOpen && root.removable(section.provider)
+          iconText: "󰅚"
+          tooltipText: section.local && section.local.host !== ""
+            ? Commons.I18n.t("agents.unlink")
+            : Commons.I18n.t("common.delete")
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+          hasCursor: root.hasKey("providerRemove", section.providerIndex)
+          onHovered: function(isHovered) { if (isHovered) root.hoverAt("providerRemove", section.providerIndex) }
+          onClicked: root.deleteTarget = section.provider
         }
       }
     }
@@ -3430,7 +3593,7 @@ Panel {
       Text {
         id: balanceTitle
         textFormat: Text.PlainText
-        width: parent.width * 0.3
+        width: parent.width * root.labelColumnRatio
         anchors.verticalCenter: parent.verticalCenter
         text: Commons.I18n.t("agents.balance")
         color: root.foreground
@@ -3474,7 +3637,7 @@ Panel {
       Text {
         id: spendTitle
         textFormat: Text.PlainText
-        width: parent.width * 0.3
+        width: parent.width * root.labelColumnRatio
         anchors.verticalCenter: parent.verticalCenter
         text: section.spend && section.spend.cap > 0 ? Commons.I18n.t("agents.spendThisMonth") : Commons.I18n.t("agents.spendLast30Days")
         color: root.foreground
@@ -3664,7 +3827,7 @@ Panel {
     Text {
       id: meterTitle
       visible: meterRow.titled
-      width: meterRow.barless ? parent.width : parent.width * 0.3
+      width: meterRow.barless ? parent.width : parent.width * root.labelColumnRatio
       anchors.bottom: parent.bottom
       textFormat: Text.PlainText
       text: meterRow.meter ? meterRow.meter.title : ""
@@ -3800,7 +3963,7 @@ Panel {
     Text {
       id: compactTitle
       textFormat: Text.PlainText
-      width: parent.width * 0.3
+      width: parent.width * root.labelColumnRatio
       anchors.verticalCenter: parent.verticalCenter
       text: compact.window ? root.windowDisplayTitle(compact.window.title) : ""
       color: root.foreground
@@ -3899,5 +4062,17 @@ Panel {
         color: meter.alarming ? root.urgent : root.foreground
       }
     }
+  }
+
+  // Confirm button seated inside the right edge of an inline TextField.
+  component FieldConfirm: PanelActionButton {
+    property real inset: Style.space(4)
+    anchors.right: parent ? parent.right : undefined
+    anchors.rightMargin: inset
+    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+    iconText: "󰄬"
+    tooltipText: Commons.I18n.t("common.confirm")
+    foreground: root.foreground
+    fontFamily: root.fontFamily
   }
 }

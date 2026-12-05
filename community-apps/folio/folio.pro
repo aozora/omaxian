@@ -21,6 +21,8 @@ HEADERS += \
     src/foreignparent.h \
     src/kineticscroll.h \
     src/mounter.h \
+    src/notifications.h \
+    src/pathwatch.h \
     src/places.h \
     src/plugins.h \
     src/previewer.h \
@@ -41,6 +43,7 @@ SOURCES += \
     src/kineticscroll.cpp \
     src/main.cpp \
     src/mounter.cpp \
+    src/notifications.cpp \
     src/places.cpp \
     src/plugins.cpp \
     src/previewer.cpp \

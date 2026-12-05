@@ -344,6 +344,57 @@ Impact note: [v4_6_0_rc1.md](v4_6_0_rc1.md).
 |---|---|---|---|---|---|
 | `plugins/bar/widgets/Notifications*` (`omaxian.notifications`) | `plugins/notifications` is itself the notification daemon (service: pop-ups, stacks, actions, history, Do Not Disturb) | dunst stays the daemon and draws the pop-ups. The widget adds a bell with a new-notification count and a history panel: grouped by app, show again, remove, clear all, Do Not Disturb. The service re-reads `dunstctl` when dunst signals a change (`gdbus monitor`) via `shell/scripts/notifications-state.sh` | `local` | **keep** | No code shared with upstream. Not possible from dunst's history: on-screen and held-back notifications (held-back ones are only counted), action buttons, images sent as data. Bodies are shown as plain text. History is 50 entries (`history_length` in both dunstrcs). `Super+Shift+Alt+,` opens it, as upstream. Replaces the "pop last" button and `scripts/notifications.sh`. |
 
+## 4.6.0-rc2 (2026-12-01)
+
+Impact note: [v4_6_0_rc2.md](v4_6_0_rc2.md). Rows from earlier sections still
+apply unless replaced here.
+
+| File | Upstream | Omaxian | Transform | Status | Notes |
+|---|---|---|---|---|---|
+| `plugins/agents/Panel.qml` | Kimi sign-in runs `omarchy-agent-launcher` | step dropped | `local` | **keep** | `omarchy-agent-launcher` is not ported. |
+| `bin/omarchy-agent` | installs a missing CLI from pacman, then launches | reports the missing agent | `local` | **keep** | `--session`, `--continue`, `--check`, `--account-home` and the window title are merged. |
+| `bin/omarchy-agent-account-add` | runs the installer on a PTY to read pacman progress | port version | — | **keep** | The port installs no CLI itself. |
+| `bin/omarchy-battery-status` | health, charge limit, sleep drain | health only | `local` | **keep** | No `limit_*` or `sleep_*` keys, so the power panel hides those controls. |
+| `plugins/panels/power/` | calls `omarchy-battery-limit`, reads the `omarchy.battery` service | remirrored; both absent | — | **keep** | "Top up once" needs the service to restore the limit, so the two come together or not at all. The history section is hidden without the service. |
+| `bin/omarchy-launch-tui` | `--app-id`, `--title` through `omarchy-launch-terminal` | `--title` set from inside kitty; `--app-id` still ignored | `local` | **keep** | Without `--title` the window keeps kitty's own title. |
+| `bin/omarchy-launch-editor` | falls back to `vi` without `WAYLAND_DISPLAY` | same against `DISPLAY` | `local` | **keep** | |
+| `bin/omarchy-bluetooth-power` | blocks the `hci*` switches | same, with `bluetoothctl` when `rfkill` is absent | `local` | **keep** | |
+| `bin/omarchy-launch-shell`, `Commons/Util.qml` | jemalloc `MALLOC_CONF`, scrubbed for launched apps | same | `local` | **keep** | Apps started outside `Util.exec*` (launcher, Startup tab) inherit it. |
+| `Commons/Util.qml` (`wheelScroll`) | scales touchpad pixels by `Style.touchpadScrollFactor` | unscaled, as the port menu already was | `local` | **keep** | `Ui/WheelScroll.qml` is verbatim and does scale. |
+| `scripts/install.sh` (themes) | `omarchy-theme-list` hides themes by `hardware` file | such themes are not installed | `local` | **keep** | `omarchy-theme-available` is not ported. |
+| `plugins/bar/Bar.qml`, `BarTab.qml`, `shell.json`, `shell.qml` | clear bar by default through `bar.background` | same default through `bar.transparent` | `local` | **keep** | Wallpaper mist and Quake console fill not ported. |
+| `plugins/menu/Menu.qml` | back button, right-click back | same; the button is hidden in dmenu mode | `local` | **keep** | |
+| `plugins/panels/dock/` | `plugins/dock` visibility (`always`, `first-app`, `hidden`, `off`), moves off the bar edge | port dock: three modes, default `always`, moves to the top under a bottom bar | `local` | **keep** | Disabling the plugin is `off`. Old `auto-hide` still reads as `hidden`. |
+| `plugins/bar/widgets/Indicators*` | `PasswordlessLogin` indicator | absent | — | **keep** | Hover tracking is merged. |
+| `shell.qml` | lazy bar widgets, service load order, startup and shutdown covers | lazy widgets and load order merged; no covers | `local` | **keep** | The emoji and reminder overlays still load on demand (manifests remirrored). |
+| `Ui/OverlayWindow.qml`, `services/AppLibrary.qml`, `plugins/services/idle/` | changes | port version | — | **keep** | |
+
+## 4.6.0-rc3 (2026-12-02)
+
+Impact note: [v4_6_0_rc3.md](v4_6_0_rc3.md). Rows from earlier sections still
+apply unless replaced here.
+
+| File | Upstream | Omaxian | Transform | Status | Notes |
+|---|---|---|---|---|---|
+| `bin/omarchy-agent-account-add` | ready-again and not-switched notices; installs the Claude browser extension | notices merged; extension step dropped | `local` | **keep** | `omarchy-install-chromium-claude` is not ported. |
+| `bin/omarchy-install-ai-cli` | dispatches to `omarchy-install-ai-cli-<agent>`; skips every account dispatcher | detection only | `local` | **keep** | No packages to install. |
+| `bin/omarchy-bar-text-color`, `plugins/bar/Bar.qml`, `shell.qml` | speckle mist, `--spans`, Quake console fill | port version | — | **keep** | Wallpaper mist is not ported. |
+| `plugins/menu/Menu.qml` | Snapshots title/detail rows | port version | — | **keep** | `MenuModel.js` merged. |
+| `plugins/services/nightlight/Service.qml`, `bin/omarchy-toggle-nightlight` | `omarchy-runs-hyprsunset` | `redshift` | `local` | **keep** | |
+| `bin/omarchy-shell`, `bin/omarchy-default-editor`, `bin/omarchy-launch-floating-terminal-with-presentation` | `lock wake`; Grok Build label; `OOMPolicy` | port version | — | **keep** | |
+
+## 4.6.0 (2026-12-05)
+
+Impact note: [v4_6_0.md](v4_6_0.md). Rows from earlier sections still apply
+unless replaced here.
+
+| File | Upstream | Omaxian | Transform | Status | Notes |
+|---|---|---|---|---|---|
+| `bin/omarchy-weather-location` | IP auto-detect through `geo.omarchy.org` | `wttr.in` | `local` | **keep** | `--country` merged. |
+| `shell.qml` | `effectiveBarConfig()` placement in `syncPluginWidgets` | merged | — | **converged** | |
+| `plugins/bar/widgets/KeyboardLayout.qml` | `hyprctl switchxkblayout --` | port version | `T3` | **keep** | |
+| `bin/omarchy-audio-tuning` | persists the tuned default sink | stub | — | **keep** | |
+
 ## Not ported (absent from omaxian by decision — not a divergence to track)
 
 `plugins/{lock,background,clipboard,notifications,image-picker,dev-gallery}`,

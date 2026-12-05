@@ -20,6 +20,7 @@
   "%1 free": "%1 volného místa",
   "%1 has no record of where it came from.": "%1 nemá záznam o tom, odkud pochází.",
   "%1 is already under Home.": "%1 už je ve složce Domů.",
+  "%1 is ejected and safe to remove.": "%1 je vysunuto a lze bezpečně odebrat.",
   "%1 is in use and can't be ejected.": "%1 se používá a nelze jej vysunout.",
   "%1 is in use and can't be unmounted.": "%1 se používá a nelze jej odpojit.",
   "%1 is no longer there.": "%1 už tam není.",
@@ -53,13 +54,18 @@
   "Back / forward": "Zpět / vpřed",
   "Bigger, smaller or normal tiles and rows": "Větší, menší nebo normální dlaždice a řádky",
   "Biggest first": "Od největšího",
+  "Broken link": "Přerušený odkaz",
   "Burn": "Vypálit",
   "Burn %1?": "Vypálit %1?",
+  "Burned %1": "Vypáleno %1",
   "Burned %1 to %2, but couldn't eject it. %3": "%1 byl vypálen na %2, ale nepodařilo se jej vysunout. %3",
   "Burned %1 to %2. It's safe to remove now.": "%1 byl vypálen na %2. Nyní jej lze bezpečně odebrat.",
   "Burning %1 erases everything on %2. This can't be undone.": "Vypálení %1 smaže vše na %2. Tuto akci nelze vzít zpět.",
   "Burning %1 to %2: %3 of %4…": "Vypalování %1 na %2: %3 z %4…",
   "Burning %1 to %2…": "Vypalování %1 na %2…",
+  "Can't open %1: permission was refused.": "Nelze otevřít %1: přístup byl odepřen.",
+  "Can't open %1: the link loops back on itself.": "Nelze otevřít %1: odkaz tvoří smyčku.",
+  "Can't open %1: the link's target doesn't exist.": "Nelze otevřít %1: cíl odkazu neexistuje.",
   "Can't put %1 inside itself.": "%1 nelze vložit do sebe samého.",
   "Can't redo that: %1 already exists in %2.": "Nelze to provést znovu: %1 už v %2 existuje.",
   "Can't redo that: %1 isn't where it was left.": "Nelze to provést znovu: %1 není tam, kde byl ponechán.",
@@ -91,10 +97,16 @@
   "Copy the path as text": "Kopírovat cestu jako text",
   "Copy, cut, paste": "Kopírovat, vyjmout, vložit",
   "Copying %1: %2 of %3…": "Kopíruje se %1: %2 z %3…",
+  "Copying %1…": "Kopíruje se %1…",
   "Copying %L1 of %Ln items…": {
     "one": "Kopíruje se %L1 z %Ln položky…",
     "few": "Kopíruje se %L1 z %Ln položek…",
     "other": "Kopíruje se %L1 z %Ln položek…"
+  },
+  "Copying %Ln items: %1 of %2…": {
+    "one": "Kopíruje se %Ln položka: %1 z %2…",
+    "few": "Kopírují se %Ln položky: %1 z %2…",
+    "other": "Kopíruje se %Ln položek: %1 z %2…"
   },
   "Copying %Ln items…": {
     "one": "Kopírování %Ln položky…",
@@ -103,6 +115,7 @@
   },
   "Could not find stream information for media file": "Nepodařilo se najít informace o streamu mediálního souboru",
   "Could not open file": "Nepodařilo se otevřít soubor",
+  "Couldn't burn %1 to %2": "%1 se nepodařilo vypálit na %2",
   "Couldn't burn %1 to %2. %3": "%1 se nepodařilo vypálit na %2. %3",
   "Couldn't compress: %1": "Nepodařilo se komprimovat: %1",
   "Couldn't connect to %1: %2": "Nepodařilo se připojit k %1: %2",
@@ -115,6 +128,7 @@
     "few": "Nepodařilo se smazat %Ln položky.",
     "other": "Nepodařilo se smazat %Ln položek."
   },
+  "Couldn't eject %1. %2": "Nepodařilo se vysunout %1. %2",
   "Couldn't eject %1: %2": "Nepodařilo se vysunout %1: %2",
   "Couldn't extract %1: %2": "Nepodařilo se rozbalit %1: %2",
   "Couldn't extract %1: it would put files outside its folder.": "Nepodařilo se rozbalit %1: soubory by byly umístěny mimo svou složku.",
@@ -177,6 +191,7 @@
     "few": "Koš byl vysypán: %Ln položky byly smazány.",
     "other": "Koš byl vysypán: %Ln položek bylo smazáno."
   },
+  "Empty": "Prázdné",
   "Empty Trash": "Vysypat koš",
   "Empty Trash…": "Vysypat koš…",
   "Empty the trash?": "Vysypat koš?",
@@ -210,6 +225,7 @@
   "FAT32 can't have %1 in a drive's name.": "FAT32 nemůže mít %1 v názvu disku.",
   "Files": "Soubory",
   "Files can't be pasted here.": "Soubory sem nelze vložit.",
+  "First or last item": "První nebo poslední položka",
   "Fit to the window": "Přizpůsobit oknu",
   "Folder": "Složka",
   "Folder · %Ln items": {
@@ -217,8 +233,9 @@
     "few": "Složka · %Ln položky",
     "other": "Složka · %Ln položek"
   },
-  "Folder · No items": "Složka · Žádné položky",
+  "Folder · Empty": "Složka · Prázdná",
   "Folders can't be made here.": "Složky zde nelze vytvářet.",
+  "Folders first": "Složky jako první",
   "Folio can't make that kind of drive.": "Folio neumí vytvořit takový typ disku.",
   "For Linux only, keeping Linux's permissions.": "Jen pro Linux, zachovává linuxová oprávnění.",
   "Format": "Formátovat",
@@ -239,6 +256,7 @@
   "Keyboard shortcuts": "Klávesové zkratky",
   "Kind": "Typ",
   "Leave the password out of the address; enter it when asked to sign in.": "Heslo v adrese vynechte; zadejte ho až při přihlášení.",
+  "Link loop": "Smyčka odkazu",
   "Make Executable": "Nastavit jako spustitelný",
   "Make Not Executable": "Nastavit jako nespustitelný",
   "Making a preview…": "Vytváří se náhled…",
@@ -250,6 +268,7 @@
   "Move to the trash": "Přesunout do koše",
   "Moved only part of %1: %2": "Přesunuta byla pouze část %1: %2",
   "Moving %1: %2 of %3…": "Přesouvá se %1: %2 z %3…",
+  "Moving %1…": "Přesouvá se %1…",
   "Moving %L1 of %Ln items to the trash…": {
     "one": "Přesouvá se %L1 z %Ln položky do koše…",
     "few": "Přesouvá se %L1 z %Ln položek do koše…",
@@ -264,6 +283,11 @@
     "one": "Přesouvání %Ln položky do koše…",
     "few": "Přesouvání %Ln položek do koše…",
     "other": "Přesouvání %Ln položek do koše…"
+  },
+  "Moving %Ln items: %1 of %2…": {
+    "one": "Přesouvá se %Ln položka: %1 z %2…",
+    "few": "Přesouvají se %Ln položky: %1 z %2…",
+    "other": "Přesouvá se %Ln položek: %1 z %2…"
   },
   "Moving %Ln items…": {
     "one": "Přesouvání %Ln položky…",
@@ -281,7 +305,6 @@
   "Next or previous sort order": "Další nebo předchozí řazení",
   "No USB drives or SD cards": "Žádné USB disky ani SD karty",
   "No app is set up to open %1.": "K otevření %1 není nastavena žádná aplikace.",
-  "No items": "Žádné položky",
   "No matches": "Žádné shody",
   "No preview for this type. Press ⏎ to open it.": "Pro tento typ není k dispozici náhled. Stisknutím ⏎ jej otevřete.",
   "Nothing matches “%1”": "Ničemu neodpovídá „%1“",
@@ -401,6 +424,7 @@
   "Select with a rectangle": "Vybrat obdélníkem",
   "Selecting": "Výběr",
   "Share": "Sdílet",
+  "Show": "Zobrazit",
   "Show Hidden Files": "Zobrazit skryté soubory",
   "Show as columns": "Zobrazit jako sloupce",
   "Show as grid": "Zobrazit jako mřížku",
@@ -431,6 +455,7 @@
   "Stopped extracting; nothing was extracted.": "Rozbalování bylo zastaveno; nic nebylo rozbaleno.",
   "Stopped extracting; only part was extracted.": "Rozbalování bylo zastaveno; rozbalena byla jen část.",
   "Stopped partway: part of %1 is restored, to %2.": "Zastaveno v průběhu: část %1 byla obnovena do %2.",
+  "Target": "Cíl",
   "That drive is gone.": "Tato jednotka zmizela.",
   "The drive couldn't be opened.": "Jednotku se nepodařilo otevřít.",
   "The drive is gone.": "Jednotka zmizela.",
@@ -491,6 +516,7 @@
   "Unmount": "Odpojit",
   "Unpin": "Odepnout",
   "Unpin from the sidebar": "Odepnout z postranního panelu",
+  "Unreadable link": "Nečitelný odkaz",
   "Untitled Folder": "Složka bez názvu",
   "Untitled Folder %1": "Složka bez názvu %1",
   "User": "Uživatel",

@@ -53,7 +53,7 @@ Item {
   property string omarchyConfigDir: home + "/.config/omarchy"
   property var fallbackBarConfig: ({
     position: "top",
-    transparent: false,
+    transparent: true,
     island: false,
     islandMargin: 8,
     islandRadius: 12,
@@ -682,7 +682,8 @@ Item {
     var config = Util.isPlainObject(barConfig) ? barConfig : fallbackBarConfig
 
     position = normalizePosition(config.position)
-    setRequestedTransparency(config.transparent === true)
+    // A clear bar unless the config says otherwise, as upstream.
+    setRequestedTransparency(config.transparent !== false)
     centerAnchor = Util.canonicalWidgetId(config.centerAnchor || "")
 
     island = config.island === true

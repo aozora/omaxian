@@ -12,4 +12,4 @@ hover-scale = 1.3
 corner-radius = 0
 island-gap = 0
 running-indicator = "dot"   # dot | bar | none
-auto-hide = false
+visibility = "always"   # always | first-app | hidden
