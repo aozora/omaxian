@@ -6,7 +6,7 @@ monospace font. Can also be other
 apps' Open and Save dialogs via `folio chooser` (xdg-desktop-portal).
 
 Port of [omacom/folio](https://github.com/omacom/folio) (upstream commit
-`e759cc9`, v0.8.4, pinned in `.omaxian-upstream-commit`). Full upstream docs:
+`65916bb`, v0.8.6, pinned in `.omaxian-upstream-commit`). Full upstream docs:
 [`README.upstream.md`](README.upstream.md).
 
 This is a **standalone app**, not a Quickshell plugin. It lives under
@@ -61,7 +61,7 @@ Build: `cmake` + `qt6-base-dev` + `qt6-declarative-dev` + `libglib2.0-dev` +
 `libfontconfig-dev` + `zlib1g-dev`, or `qmake6` against `folio.pro`. Stock Devuan Excalibur Qt 6.8 is
 enough.
 
-Bundled plugins (Dropbox, LocalSend, Tailscale) soft-fail when those binaries
+Bundled plugins (Dropbox, LocalSend, Tailscale, Transcode) soft-fail when those binaries (`magick`, `ffmpeg` for Transcode)
 are missing.
 
 ## Install
@@ -91,7 +91,7 @@ via `CMAKE_PREFIX_PATH` and skips Qt runtime packages (QML modules,
 | `~/.local/share/xdg-desktop-portal/portals/folio.portal` | portal impl declaration |
 | `~/.local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.folio.service` | D-Bus activation for `folio chooser` |
 | `~/.local/share/icons/hicolor/scalable/apps/folio.svg` | icon |
-| `~/.local/share/folio/plugins/` | Dropbox / LocalSend / Tailscale plugins |
+| `~/.local/share/folio/plugins/` | Dropbox / LocalSend / Tailscale / Transcode plugins |
 
 Make Folio the default folder handler (also used by `omarchy-launch-files` /
 Super+Shift+F):
