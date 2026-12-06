@@ -62,3 +62,7 @@ omareel/src/ui/qml/InsertClipDialog.qml|Property "nameFilters" does not exist
 omareel/src/ui/qml/Launcher.qml|Property "objectName" does not exist
 omareel/src/ui/qml/Launcher.qml|Property "mode" does not exist
 omareel/src/ui/qml/Launcher.qml|Property "title" does not exist
+
+# Folio: HeldDrag (src/helddrag.h)
+folio/src/FolderDrop.qml|Property "item" does not exist
+folio/src/FolderDrop.qml|Property "view" does not exist

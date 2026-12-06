@@ -18,6 +18,7 @@ HEADERS += \
     src/filemanager1.h \
     src/fileops.h \
     src/foldermodel.h \
+    src/helddrag.h \
     src/foreignparent.h \
     src/kineticscroll.h \
     src/mounter.h \
@@ -39,6 +40,7 @@ SOURCES += \
     src/filemanager1.cpp \
     src/fileops.cpp \
     src/foldermodel.cpp \
+    src/helddrag.cpp \
     src/foreignparent.cpp \
     src/kineticscroll.cpp \
     src/main.cpp \

@@ -40,6 +40,7 @@
         <file alias="PlainField.qml">PlainField.qml</file>
         <file alias="PreviewPane.qml">PreviewPane.qml</file>
         <file alias="PreviewWindow.qml">PreviewWindow.qml</file>
+        <file alias="RecentMenu.qml">RecentMenu.qml</file>
         <file alias="RenameDialog.qml">RenameDialog.qml</file>
         <file alias="Selecting.qml">Selecting.qml</file>
         <file alias="Sidebar.qml">Sidebar.qml</file>
