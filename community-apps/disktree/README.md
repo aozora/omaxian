@@ -3,8 +3,8 @@
 GPUI treemap for finding what fills a disk, marking it, and removing it after
 a review. Local directories and SSH hosts.
 
-Port of [tobi/disktree](https://github.com/tobi/disktree) 1.5.0
-(upstream commit `73bdbb3`, pinned in `.omaxian-upstream-commit`). Full upstream
+Port of [tobi/disktree](https://github.com/tobi/disktree) 1.6.0
+(upstream commit `a1d24b2`, pinned in `.omaxian-upstream-commit`). Full upstream
 docs: [`README.upstream.md`](README.upstream.md).
 
 This is a **standalone app**, not a Quickshell plugin. It lives under
@@ -43,8 +43,8 @@ to that toolchain (the one named by `rust-toolchain.toml`, not the default
 community-apps/disktree/install.sh  # rustup + make install (see below)
 ```
 
-Upstream has tagged 1.5.0 but published no binary release for it (the newest is
-0.11.0), so the port has no `.omaxian-prebuilt` and `install.sh` builds from
+Upstream has not published a binary release since 0.11.0 (the newest tag
+is 1.5.0; 1.6.0 is untagged), so the port has no `.omaxian-prebuilt` and `install.sh` builds from
 source: rustup and the build packages are needed. When upstream publishes a
 binary for the pinned commit, add the pin back (`url=`, `sha256=`, `tree=`,
 `src=`; see [`../README.md`](../README.md#pre-built-binaries-omaxian-prebuilt)),
