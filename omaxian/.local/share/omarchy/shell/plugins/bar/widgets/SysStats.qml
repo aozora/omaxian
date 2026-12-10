@@ -5,6 +5,10 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
+// DEPRECATED: dropped from the default bar (shell.json) and setup.sh no longer
+// installs radeontop / intel-gpu-tools for it. Still deployed so layouts that
+// already list omaxian.sysstats keep working; do not add new features.
+//
 // Local (§6 decision 6): cpu / gpu / ram as 3 readouts — no omarchy
 // equivalent. Reads /proc/stat +
 // /proc/meminfo; GPU via scripts/gpu.sh (nvidia-smi / radeontop /

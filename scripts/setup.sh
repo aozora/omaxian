@@ -4,7 +4,7 @@
 #
 #   sudo ./scripts/setup.sh              required + recommended + the tools the scripts call
 #   sudo ./scripts/setup.sh --minimal    only the hard-required set (no media/menus/extras)
-#   sudo ./scripts/setup.sh --optional   also VM / GPU / niche extras (spice, radeontop, …)
+#   sudo ./scripts/setup.sh --optional   also VM / GPU / niche extras (spice, …)
 #   sudo ./scripts/setup.sh --deploy     after installing, run install.sh + deploy.sh as you
 #
 # Step 1 always clones upstream Omarchy into omarchy-quattro/ (pinned; override
@@ -153,9 +153,6 @@ RECOMMENDED=(
 OPTIONAL=(
 	spice-vdagent          # VM clipboard sharing + display auto-resize
 	thunar                 # XFCE file manager; Ubuntu/GNOME already ships Nautilus
-	radeontop              # AMD GPU load in omaxian.sysstats (scripts/gpu.sh)
-	intel-gpu-tools        # Intel GPU load via intel_gpu_top (same script)
-	# NVIDIA: nvidia-smi comes with the proprietary driver package, not listed here
 	power-profiles-daemon  # omarchy-powerprofiles-*; sysvinit unit installed below
 	openresolv             # lets omarchy-dns flush the resolver cache
 	# PipeWire audio stack (Devuan/non-systemd: i3_audio starts these).
