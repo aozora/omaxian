@@ -395,6 +395,19 @@ unless replaced here.
 | `plugins/bar/widgets/KeyboardLayout.qml` | `hyprctl switchxkblayout --` | port version | `T3` | **keep** | |
 | `bin/omarchy-audio-tuning` | persists the tuned default sink | stub | — | **keep** | |
 
+## 4.6.1 (2026-12-10)
+
+Impact note: [v4_6_1.md](v4_6_1.md). Rows from earlier sections still apply
+unless replaced here.
+
+| File | Upstream | Omaxian | Transform | Status | Notes |
+|---|---|---|---|---|---|
+| `plugins/panels/bluetooth/Panel.qml` | stable selection, grouped discovery rows | merged; Pipewire auto-route still dropped | `pactl` | **keep** | The 2026-08-31 Pipewire removal still applies. |
+| `plugins/panels/bluetooth/Model.js` | `discoveryRows`, `rowKey` | verbatim | — | **converged** | |
+| `plugins/menu/MenuModel.js` | `important` field and tie-break | merged | `local` | **keep** | `dpkg-query` guard helpers unchanged. |
+| `default/omarchy/omarchy-menu.jsonc` | `update.omarchy` marked `important` | no `update.omarchy` entry | `local` | **keep** | |
+| `bin/omarchy-theme-set` | `jq` stderr silenced | no `hyprctl` path | `local` | **keep** | |
+
 ## Not ported (absent from omaxian by decision — not a divergence to track)
 
 `plugins/{lock,background,clipboard,notifications,image-picker,dev-gallery}`,
