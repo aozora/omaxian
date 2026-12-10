@@ -42,6 +42,9 @@ Item {
   readonly property var connectedDevices: deviceGroups.connected || []
   readonly property var knownDevices: deviceGroups.known || []
   readonly property var discoveredDevices: (adapter && adapter.discovering) ? (deviceGroups.discovered || []) : []
+  // groupKey -> true while a repeated-name discovery group is expanded.
+  property var expandedDiscoveryGroups: ({})
+  readonly property var discoveredRows: Model.discoveryRows(discoveredDevices, expandedDiscoveryGroups)
 
   readonly property string icon: {
     if (!adapter) return "󰂲"
@@ -112,6 +115,24 @@ Item {
     runDeviceAction(device, "forget", "forgetting")
   }
 
+  // Discovery rows hold plain data; look up the live BlueZ device to act on.
+  function deviceFor(row) {
+    if (!row || !row.address || row.groupKey) return null
+    var key = Model.rowKey(row)
+    for (var i = 0; i < devices.length; i++) {
+      if (devices[i] && Model.rowKey(devices[i]) === key) return devices[i]
+    }
+    return null
+  }
+
+  function toggleDiscoveryGroup(row) {
+    if (!row || !row.groupKey) return
+    var expanded = Model.cloneMap(expandedDiscoveryGroups)
+    if (row.expanded) delete expanded[row.groupKey]
+    else expanded[row.groupKey] = true
+    expandedDiscoveryGroups = expanded
+  }
+
   function syncPendingActions() {
     var next = Model.cloneMap(pendingActions)
     var changed = false
@@ -136,7 +157,11 @@ Item {
   onKnownDevicesChanged: syncPendingActions()
   onDiscoveredDevicesChanged: syncPendingActions()
 
-  onActiveChanged: if (active && adapter !== null && adapter.discovering) owesDiscoveryStop = true
+  onActiveChanged: {
+    if (!active) return
+    expandedDiscoveryGroups = ({})
+    if (adapter !== null && adapter.discovering) owesDiscoveryStop = true
+  }
 
   Timer {
     id: phraseTimer
@@ -328,7 +353,7 @@ Item {
       }
 
       Repeater {
-        model: root.discoveredDevices
+        model: root.discoveredRows
         DeviceRow {
           required property var modelData
           width: column.width
@@ -336,7 +361,10 @@ Item {
           bar: root.bar
           isDiscovered: true
           pendingActionText: root.pendingAction(modelData.address)
-          onConnectRequested: root.connectDevice(modelData)
+          onConnectRequested: {
+            if (modelData.groupKey) root.toggleDiscoveryGroup(modelData)
+            else root.connectDevice(root.deviceFor(modelData))
+          }
         }
       }
     }
@@ -375,14 +403,16 @@ Item {
     signal connectRequested()
     signal forgetRequested()
 
-    readonly property bool isConnected: dev && dev.connected
+    readonly property bool isGroup: !!(dev && dev.groupKey)
+    readonly property bool isConnected: !!(dev && dev.connected)
     readonly property int devState: dev && dev.state !== undefined ? dev.state : -1
-    readonly property string actionTooltip: isConnected
+    readonly property string actionTooltip: isGroup ? ""
+      : isConnected
       ? Commons.I18n.t("bluetooth.disconnect", "Disconnect")
       : (isDiscovered
           ? Commons.I18n.t("bluetooth.pair", "Pair")
           : Commons.I18n.t("bluetooth.connect", "Connect"))
-    readonly property bool forgetAvailable: !isDiscovered
+    readonly property bool forgetAvailable: !isDiscovered && !isGroup
     readonly property bool showForgetButton: forgetAvailable && rowMouse.containsMouse
 
     hasCursor: rowMouse.containsMouse
@@ -390,7 +420,8 @@ Item {
     foreground: bar ? bar.foreground : Commons.Color.foreground
 
     readonly property string statusText: {
-      if (!dev) return ""
+      if (!dev || isGroup) return ""
+      if (dev.showAddress && pendingActionText === "" && devState !== 3 && !dev.pairing) return dev.address
       if (pendingActionText === "forgetting") return Commons.I18n.t("bluetooth.forgetting", "Forgetting…")
       if (pendingActionText === "disconnecting" || devState === 2) return Commons.I18n.t("bluetooth.disconnecting", "Disconnecting…")
       if (isConnected) {
@@ -444,7 +475,7 @@ Item {
       Text {
         id: deviceIcon
         textFormat: Text.PlainText
-        text: row.isConnected ? "󰂱" : "󰂯"
+        text: row.isGroup ? (row.dev.expanded ? "⌄" : "›") : row.isConnected ? "󰂱" : "󰂯"
         color: row.statusColor
         font.family: row.bar ? row.bar.fontFamily : Style.font.family
         font.pixelSize: Style.font.heading
@@ -463,7 +494,9 @@ Item {
 
         Text {
           textFormat: Text.PlainText
-          text: Util.plain(Model.deviceLabel(row.dev) || Commons.I18n.t("bluetooth.device", "Device"))
+          text: row.isGroup
+            ? Util.plain(Model.deviceLabel(row.dev)) + " (" + Commons.I18n.formatNumber(row.dev.groupCount) + ")"
+            : Util.plain(Model.deviceLabel(row.dev) || Commons.I18n.t("bluetooth.device", "Device"))
           color: row.bar ? row.bar.foreground : Commons.Color.foreground
           font.family: row.bar ? row.bar.fontFamily : Style.font.family
           font.pixelSize: Style.font.body
