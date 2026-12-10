@@ -404,6 +404,7 @@ unless replaced here.
 |---|---|---|---|---|---|
 | `plugins/panels/bluetooth/Panel.qml` | stable selection, grouped discovery rows | merged; Pipewire auto-route still dropped | `pactl` | **keep** | The 2026-08-31 Pipewire removal still applies. |
 | `plugins/panels/bluetooth/Model.js` | `discoveryRows`, `rowKey` | verbatim | — | **converged** | |
+| `plugins/panels/controlpanel/{Model.js,BluetoothTab.qml}` | bluetooth panel's per-address dedup and repeated-name discovery groups | same behaviour in the local Control Panel tab (mouse only: click a group to expand, members show their address) | `local` | **keep** | No keyboard cursor, so upstream's stable-selection change has nothing to apply to. |
 | `plugins/menu/MenuModel.js` | `important` field and tie-break | merged | `local` | **keep** | `dpkg-query` guard helpers unchanged. |
 | `default/omarchy/omarchy-menu.jsonc` | `update.omarchy` marked `important` | no `update.omarchy` entry | `local` | **keep** | |
 | `bin/omarchy-theme-set` | `jq` stderr silenced | no `hyprctl` path | `local` | **keep** | |
