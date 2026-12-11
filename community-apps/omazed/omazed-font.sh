@@ -24,8 +24,10 @@ get_current_font() {
     fi
 
     local font=""
-    if command -v omarchy >/dev/null 2>&1; then
-        font=$(omarchy font current 2>/dev/null || true)
+    # Omaxian: no `omarchy` dispatcher; call the binary (absent on Omaxian
+    # today, so this falls through to fc-match below).
+    if command -v omarchy-font-current >/dev/null 2>&1; then
+        font=$(omarchy-font-current 2>/dev/null || true)
     fi
 
     if [[ -z "$font" ]] && command -v fc-match >/dev/null 2>&1; then

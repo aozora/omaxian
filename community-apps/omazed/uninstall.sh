@@ -18,6 +18,9 @@ DATA_DIR="$HOME/.local/share/omazed"
 OMARCHY_HOOKS_DIR="$HOME/.config/omarchy/hooks"
 THEME_SET_HOOK="$OMARCHY_HOOKS_DIR/theme-set"
 FONT_SET_D_HOOK="$OMARCHY_HOOKS_DIR/font-set.d/omazed"
+# Omaxian: upstream leaves theme-set.d/omazed behind, which then fails on
+# every theme switch once the omazed binary is gone.
+THEME_SET_D_HOOK="$OMARCHY_HOOKS_DIR/theme-set.d/omazed"
 SYNC_SCRIPT="$BIN_DIR/omazed"
 GENERATOR_SCRIPT="$BIN_DIR/omazed-generator.sh"
 FONT_SCRIPT="$BIN_DIR/omazed-font.sh"
@@ -139,7 +142,7 @@ remove_omarchy_hook() {
 
     local hook_marker_start="# >>> omazed hook - do not edit >>>"
     local hook_marker_end="# <<< omazed hook - do not edit <<<"
-    rm -f "$FONT_SET_D_HOOK"
+    rm -f "$FONT_SET_D_HOOK" "$THEME_SET_D_HOOK"
 
     if [[ -f "$THEME_SET_HOOK" ]]; then
         if grep -q "$hook_marker_start" "$THEME_SET_HOOK" 2>/dev/null; then

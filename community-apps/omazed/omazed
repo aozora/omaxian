@@ -412,13 +412,11 @@ sync_all() {
     return "$result"
 }
 
-# "blurred" when Omarchy's window transparency is glassy; anything else (or a failing command) is opaque.
+# Omaxian: upstream asks Hyprland whether window transparency is "glassy" to
+# pick "blurred". i3/picom has no such mode and no `omarchy` dispatcher, so
+# Zed windows are always opaque.
 detect_window_appearance() {
-    if [[ "$(omarchy hyprland window transparency 2>/dev/null)" == "glassy" ]]; then
-        echo blurred
-    else
-        echo opaque
-    fi
+    echo opaque
 }
 
 sync_theme() {

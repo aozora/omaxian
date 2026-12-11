@@ -70,6 +70,7 @@ Who builds them:
 | --- | ------ |
 | disktree | None at present: upstream has published no binary for the pinned version, so it builds from source. A future upstream release is pinned by hand |
 | omamail | Upstream's release binary, pinned by version and sha256 in its `install.sh`; no source build |
+| omazed | None needed: bash scripts copied from this tree |
 | Every other app | `.github/workflows/community-apps.yml`: builds in `debian:trixie`, checks the binary on a clean trixie with only `apt` (libraries resolve; Qt apps also start headless with their QML loaded, which catches QML written for a newer Qt), publishes release `apps-<sha7>`, and opens a PR that rewrites `.omaxian-prebuilt` |
 
 Until that PR lands for an app, its `install.sh` builds from source. Tag a
@@ -101,6 +102,7 @@ Plan and rationale:
 | [`fantasi`](fantasi/) | Fantasi (Qt Quick image, video and music maker; needs omarchy-local-ai) | [omacom/fantasi](https://github.com/omacom/fantasi) `0.3.4` (`d68ae03`) | Ported (only the music model has been run). Pre-built binary from CI |
 | [`omareel`](omareel/) | Omareel (Qt Quick + Rust screen recorder and editor) | [omacom/omareel](https://github.com/omacom/omareel) `0.5.0` (`006ce2d`) | Ported (X11 recording through Flatpak gpu-screen-recorder; overlays cannot be kept out of the capture) |
 | [`omamail`](omamail/) | Omamail (NSH mail and calendar; upstream binary) | [huacnlee/omamail](https://github.com/huacnlee/omamail) `0.15.1` (`ba214d0`) | Ported (installs upstream's release; small bar widget). Replaces the plugin port |
+| [`omazed`](omazed/) | Omazed (Zed theme synced to the Omarchy theme; bash) | [APS6/omazed](https://github.com/APS6/omazed) `2.3.0` (`2a3cf40`) | Ported (needs `omarchy-hook`; Zed itself installed separately; no font-set or glassy windows) |
 
 ## Install
 
