@@ -291,6 +291,11 @@ if [[ ${OMARCHY_THEME_SKIP_BACKGROUND:-} != "1" ]]; then
   set_background
 fi
 
+# Upstream contract: ~/.config/omarchy/hooks/theme-set{,.d/*} run with the new
+# theme name (omazed and other app syncers register here). The lock is
+# already released, so a hook may switch the theme itself.
+omarchy-hook theme-set "$THEME_NAME" >/dev/null
+
 command -v dunstify >/dev/null 2>&1 && \
   dunstify -u low -h string:x-dunst-stack-tag:omarchy-theme \
     "Theme: $(omarchy-theme-current 2>/dev/null || echo "$THEME_NAME")" 2>/dev/null || true
