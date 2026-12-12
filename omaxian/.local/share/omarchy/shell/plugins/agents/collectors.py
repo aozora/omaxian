@@ -3815,6 +3815,18 @@ def cursor_account_name(token: str, state_db: Path | None = None) -> str:
   return ""
 
 
+def _cursor_keyring_auth() -> dict[str, Any]:
+  # X11 delta: newer Cursor CLIs leave auth.json as {"storedIn": "os-secret-store"}
+  # and keep the same JSON in the Secret Service (gnome-keyring).
+  try:
+    out = subprocess.run(["secret-tool", "lookup", "service", "cursor-credentials", "account", "cursor-user"],
+                         capture_output=True, text=True, timeout=5, check=False).stdout
+    data = json.loads(out)
+  except Exception:
+    return {}
+  return data if isinstance(data, dict) else {}
+
+
 def cursor_token(auth_path: Path | None = None, state_db: Path | None = None) -> str:
   """The token the user exported, the credential the Cursor CLI stores, or
   the editor's sign-in, in that order.
@@ -3832,6 +3844,8 @@ def cursor_token(auth_path: Path | None = None, state_db: Path | None = None) ->
   if bearer:
     return bearer
   auth = read_json(auth_path or cursor_auth_path())
+  if auth.get("storedIn") == "os-secret-store" and not auth.get("accessToken"):
+    auth = {**auth, **_cursor_keyring_auth()}
   key = str(os.environ.get("CURSOR_API_KEY") or "").strip()
   traded = str(auth.get("accessToken") or "").strip()
   if key:
