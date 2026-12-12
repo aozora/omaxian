@@ -58,7 +58,7 @@ Item {
     islandMargin: 8,
     islandRadius: 12,
     centerAnchor: "omarchy.clock",
-    layout: { left: [], center: [], right: [] }
+    layout: { left: [], centerBegin: [], center: [], centerEnd: [], right: [] }
   })
   property var layoutConfig: fallbackBarConfig.layout
   property string centerAnchor: ""
@@ -665,7 +665,9 @@ Item {
     var normalized = Util.normalizeLayout(Util.isPlainObject(layout) ? layout : fallbackBarConfig.layout)
     return {
       left:   pinTrayToInner(normalized.left,   "left"),
+      centerBegin: normalized.centerBegin,
       center: pinTrayToInner(normalized.center, "center"),
+      centerEnd: normalized.centerEnd,
       right:  pinTrayToInner(normalized.right,  "right")
     }
   }
@@ -934,6 +936,8 @@ Item {
   function fixedEdgeFor(region, name) {
     if (region === "left") return "start"
     if (region === "right") return "end"
+    if (region === "centerBegin") return "end"
+    if (region === "centerEnd") return "start"
     var entries = root.layoutEntries("center")
     var anchor = root.entryIndex(entries, root.centerAnchor)
     var index = root.entryIndex(entries, name)
@@ -1718,6 +1722,7 @@ Item {
         CenterGestureArea { anchors.fill: parent }
 
         ModuleList {
+          id: plainList
           visible: !centerRoot.hasAnchor
           entries: centerRoot.entries
           region: "center"
@@ -1725,6 +1730,7 @@ Item {
         }
 
         ModuleList {
+          id: beforeList
           visible: centerRoot.hasAnchor
           entries: root.entriesBefore(centerRoot.entries, root.centerAnchor)
           region: "center"
@@ -1741,11 +1747,26 @@ Item {
         }
 
         ModuleList {
+          id: afterList
           visible: centerRoot.hasAnchor
           entries: root.entriesAfter(centerRoot.entries, root.centerAnchor)
           region: "center"
           anchors.left: centerAnchorModule.right
           anchors.verticalCenter: centerAnchorModule.verticalCenter
+        }
+
+        ModuleList {
+          entries: root.layoutEntries("centerBegin")
+          region: "centerBegin"
+          anchors.right: centerRoot.hasAnchor ? beforeList.left : plainList.left
+          anchors.verticalCenter: parent.verticalCenter
+        }
+
+        ModuleList {
+          entries: root.layoutEntries("centerEnd")
+          region: "centerEnd"
+          anchors.left: centerRoot.hasAnchor ? afterList.right : plainList.right
+          anchors.verticalCenter: parent.verticalCenter
         }
       }
     }
@@ -1759,6 +1780,7 @@ Item {
         CenterGestureArea { anchors.fill: parent }
 
         ModuleList {
+          id: plainList
           visible: !centerRoot.hasAnchor
           entries: centerRoot.entries
           region: "center"
@@ -1766,6 +1788,7 @@ Item {
         }
 
         ModuleList {
+          id: beforeList
           visible: centerRoot.hasAnchor
           entries: root.entriesBefore(centerRoot.entries, root.centerAnchor)
           region: "center"
@@ -1782,11 +1805,26 @@ Item {
         }
 
         ModuleList {
+          id: afterList
           visible: centerRoot.hasAnchor
           entries: root.entriesAfter(centerRoot.entries, root.centerAnchor)
           region: "center"
           anchors.top: centerAnchorModule.bottom
           anchors.horizontalCenter: centerAnchorModule.horizontalCenter
+        }
+
+        ModuleList {
+          entries: root.layoutEntries("centerBegin")
+          region: "centerBegin"
+          anchors.bottom: centerRoot.hasAnchor ? beforeList.top : plainList.top
+          anchors.horizontalCenter: parent.horizontalCenter
+        }
+
+        ModuleList {
+          entries: root.layoutEntries("centerEnd")
+          region: "centerEnd"
+          anchors.top: centerRoot.hasAnchor ? afterList.bottom : plainList.bottom
+          anchors.horizontalCenter: parent.horizontalCenter
         }
       }
     }
