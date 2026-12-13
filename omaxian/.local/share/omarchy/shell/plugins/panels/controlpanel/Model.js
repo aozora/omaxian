@@ -189,23 +189,86 @@ function sortedByLabel(devices) {
   return list
 }
 
+// Primitives-only projection of a BlueZ device for discovery rows (upstream
+// 4.6.1): holding the Device QObject in model data lets BlueZ churn destroy it
+// under an incubating delegate. Actions resolve the live device by address.
+function deviceRow(d) {
+  if (!d) return null
+  return {
+    address: d.address || "",
+    name: d.name || "",
+    deviceName: d.deviceName || "",
+    connected: !!d.connected,
+    state: d.state !== undefined ? d.state : -1,
+    batteryAvailable: !!d.batteryAvailable,
+    battery: d.battery !== undefined ? d.battery : 0,
+    pairing: !!d.pairing
+  }
+}
+
+function rowKey(row) {
+  return row ? (row.groupKey || String(row.address || "").toLowerCase()) : ""
+}
+
+// One row per address: a device BlueZ reports twice lands in its most
+// connected section only.
 function deviceLists(devices) {
   var values = toArray(devices)
   var connected = []
   var known = []
   var discovered = []
+  var unique = new Map()
   for (var i = 0; i < values.length; i++) {
     var d = values[i]
     if (!d || !hasHumanName(d)) continue
-    if (d.connected) connected.push(d)
-    else if (d.paired || d.bonded || d.trusted) known.push(d)
-    else discovered.push(d)
+    var key = rowKey(d) || d
+    var priority = d.connected ? 2 : d.paired || d.bonded || d.trusted ? 1 : 0
+    var previous = unique.get(key)
+    if (!previous || priority > previous.priority) unique.set(key, { device: d, priority: priority })
   }
+  unique.forEach(function (entry) {
+    if (entry.priority === 2) connected.push(entry.device)
+    else if (entry.priority === 1) known.push(entry.device)
+    else discovered.push(entry.device)
+  })
   return {
     connected: sortedByLabel(connected),
     known: sortedByLabel(known),
     discovered: sortedByLabel(discovered)
   }
+}
+
+// Discovered devices sharing a name collapse into one expandable group row;
+// expanded, each member shows its address. A name is a display group, not a
+// device identity.
+function discoveryRows(devices, expanded) {
+  var list = toArray(devices)
+  var groups = new Map()
+  for (var i = 0; i < list.length; i++) {
+    var row = deviceRow(list[i])
+    var label = deviceLabel(row)
+    if (!groups.has(label)) groups.set(label, [])
+    groups.get(label).push(row)
+  }
+
+  var rows = []
+  groups.forEach(function (members, label) {
+    var key = "group:" + label
+    if (members.length === 1 && !(expanded && expanded[key])) {
+      rows.push(members[0])
+      return
+    }
+    var open = !!(expanded && expanded[key])
+    rows.push({ name: label, groupKey: key, groupCount: members.length, expanded: open })
+    if (open) {
+      members.sort(function (a, b) { return a.address.localeCompare(b.address) })
+      members.forEach(function (member) {
+        member.showAddress = true
+        rows.push(member)
+      })
+    }
+  })
+  return rows
 }
 
 function cloneMap(map) {

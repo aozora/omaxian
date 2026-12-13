@@ -45,6 +45,10 @@ class Backend : public QObject {
     // True while go() is updating the folder and breadcrumbs together, so
     // views can hold their current selection until navigation finishes.
     Q_PROPERTY(bool navigating READ navigating NOTIFY navigatingChanged)
+    // Whether there's a folder to go back or forward to, for the path
+    // bar's buttons.
+    Q_PROPERTY(bool canBack READ canBack NOTIFY historyChanged)
+    Q_PROPERTY(bool canForward READ canForward NOTIFY historyChanged)
 
 public:
     explicit Backend(const QString &home = {}, QObject *parent = nullptr);
@@ -98,6 +102,7 @@ public:
     Q_INVOKABLE void perform(const QString &plugin, const QString &action, const QStringList &paths,
                              const QString &target = {});
     Q_INVOKABLE void dismissMessage();
+    Q_INVOKABLE void clearRecents();
     Q_INVOKABLE void showMessage(const QString &message) { setMessage(message); }
     // Good news that needs no answer ("Link copied"): shown for a few
     // seconds in the accent, unlike problems, which wait to be dismissed.
@@ -181,6 +186,7 @@ signals:
     void detailsChanged();
     void describingChanged();
     void navigatingChanged();
+    void historyChanged();
     void newWindowRequested(const QString &path);
     void chosen(const QString &path);
     void selectRequested(const QString &name);

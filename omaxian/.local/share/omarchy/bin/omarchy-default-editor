@@ -24,7 +24,11 @@ case "$1" in
 plain) editor="plain"; name="Plain"; glyph= ;;
 code) editor="code"; name="VSCode"; glyph= ;;
 cursor) editor="cursor"; name="Cursor"; glyph= ;;
-zed | zeditor) editor="zeditor"; name="Zed"; glyph= ;;
+zed | zeditor)
+  # Arch packages Zed as `zeditor`; zed.dev's installer ships `zed`.
+  if omarchy-cmd-present zeditor; then editor="zeditor"; else editor="zed"; fi
+  name="Zed"; glyph=
+  ;;
 sublime_text | subl) editor="subl"; name="Sublime Text"; glyph= ;;
 helix) editor="helix"; name="Helix"; glyph= ;;
 vim) editor="vim"; name="Vim"; glyph= ;;

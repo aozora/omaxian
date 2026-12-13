@@ -266,6 +266,9 @@ Item {
       var m = plugins[id]
       if (!hasKind(m, "bar-widget")) continue
       if (onIds[id]) continue
+      // Deprecated widgets stay on bars that already list them (the section
+      // lists above) but are no longer offered for adding.
+      if (m.barWidget && m.barWidget.deprecated === true) continue
       avail.push({
         wid: id,
         displayName: root.widgetName(id),

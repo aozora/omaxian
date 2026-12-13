@@ -59,7 +59,7 @@ because a GUI was missing.
 | **Media widget**                                          | MPD shows up next to other MPRIS players via `mpDris2`. It's a modified version of the Omarchy Media Control (https://github.com/MrDemonc/Omarchy-media-control) by  @mrDemonc                                                                                                                                         |
 | **Help on the bar**                                       | Super+K / the `?` widget — a cheat-sheet of this session’s i3 binds.                                                                                                                                                                                                                                                   |
 | **`omarchy-plugin-check`**                                | Static check of a community plugin against this X11 port (Wayland/Hyprland/PipeWire/systemd couplings). Upstream only has schema validation.                                                                                                                                                                           |
-| **Optional community ports**                              | Curated X11/Debian-compatible third-party plugins live in [`community-plugins/`](community-plugins/README.md) (opt in via `~/.config/omarchy/plugins/`). Standalone apps live in [`community-apps/`](community-apps/README.md). Neither is installed by deploy.                                                         |
+| **Optional community ports**                              | Curated X11/Debian-compatible third-party plugins live in [`community-plugins/`](community-plugins/README.md) (opt in via `~/.config/omarchy/plugins/`). Standalone apps live in [`community-apps/`](community-apps/README.md). Neither is installed by deploy.                                                        |
 | **Debian / Devuan session**                               | Init-agnostic: systemd Debian uses logind; Devuan / sysvinit get **elogind**. Power/session via `omarchy-host` (`systemctl` → `loginctl` → `shutdown`). PulseAudio *or* PipeWire; `apt` instead of pacman; no `uwsm`. Reminders use `sleep`, not systemd timers; night light is **redshift**, not hyprsunset.          |
 
 The shared Omarchy surface is still there: themes, the command menu, weather,
@@ -301,7 +301,7 @@ Instead of manually build it you can add the backports:
 ### Debian 13
 
 ```
-# sources: deb http://deb.devuan.org/merged excalibur-backports main
+# sources: deb http://deb.devuan.org/merged trixie-backports main
 sudo apt update
 sudo apt install -t trixie-backports quickshell
 sudo apt install qml6-module-qtquick-shapes \
@@ -356,18 +356,18 @@ Curated third-party Omarchy plugins already ported for X11/Debian live in
 by `scripts/setup.sh` / `install.sh` / `deploy.sh`. Install via the TUI or from that
 README (or Menu → Setup → Plugins).
 
-| Plugin | What it does |
-| ------ | ------------ |
-| [Nag](community-plugins/jankeesvw.nag/) | Disposable bar alarms from a one-line timer |
-| [Better Weather](community-plugins/io.github.guiestrela.weather/) | Open-Meteo / wttr.in forecast + RainViewer radar |
-| [Running Cat](community-plugins/io.github.kaiizu.runcat/) | RunCat-style CPU load cat |
-| [System Monitor](community-plugins/harshith.system-monitor/) | Low-overhead `/proc`/`/sys` dashboard |
-| [Speaker Calibrator (PulseAudio)](community-plugins/omaxian-speaker-pulseaudio-calibrator/) | Mic-based parametric speaker tuning (PulseAudio) |
-| [Speaker Calibrator (PipeWire)](community-plugins/omaxian-speaker-pipewire-calibrator/) | Same upstream, PipeWire-only port |
-| [Voxtype Aura](community-plugins/io.github.adamcbrewer.voxtype-aura/) | Voxtype dictation overlay |
-| [Calculator](community-plugins/io.github.canclini.calculator/) | Spotlight-style quick calculator |
-| [Bose QC Ultra](community-plugins/io.github.borferkic.bose/) | Bose headphone battery, modes, ANC and EQ |
-| [Chezmoi Hound](community-plugins/io.github.dadofsambonzuki.chezmoi-hound/) | chezmoi dotfile drift count with commit, push and apply actions |
+| Plugin                                                                                      | What it does                                                    |
+| ------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| [Nag](community-plugins/jankeesvw.nag/)                                                     | Disposable bar alarms from a one-line timer                     |
+| [Better Weather](community-plugins/io.github.guiestrela.weather/)                           | Open-Meteo / wttr.in forecast + RainViewer radar                |
+| [Running Cat](community-plugins/io.github.kaiizu.runcat/)                                   | RunCat-style CPU load cat                                       |
+| [System Monitor](community-plugins/harshith.system-monitor/)                                | Low-overhead `/proc`/`/sys` dashboard                           |
+| [Speaker Calibrator (PulseAudio)](community-plugins/omaxian-speaker-pulseaudio-calibrator/) | Mic-based parametric speaker tuning (PulseAudio)                |
+| [Speaker Calibrator (PipeWire)](community-plugins/omaxian-speaker-pipewire-calibrator/)     | Same upstream, PipeWire-only port                               |
+| [Voxtype Aura](community-plugins/io.github.adamcbrewer.voxtype-aura/)                       | Voxtype dictation overlay                                       |
+| [Calculator](community-plugins/io.github.canclini.calculator/)                              | Spotlight-style quick calculator                                |
+| [Bose QC Ultra](community-plugins/io.github.borferkic.bose/)                                | Bose headphone battery, modes, ANC and EQ                       |
+| [Chezmoi Hound](community-plugins/io.github.dadofsambonzuki.chezmoi-hound/)                 | chezmoi dotfile drift count with commit, push and apply actions |
 
 Details, upstream links, and install steps:
 [`community-plugins/README.md`](community-plugins/README.md).
@@ -380,27 +380,27 @@ Standalone Omarchy apps (GTK/Qt/…, not Quickshell plugins) live in
 [`community-apps/`](community-apps/). Opt-in only — each app ships its own
 `install.sh`.
 
-| App | What it does |
-| --- | ------------ |
-| [Meeting Recorder](community-apps/omarchy-meeting-recorder/) | Mic + computer audio as two tracks, local whisper transcription, optional bar waveform |
-| [Monologue](community-apps/monologue/) | Webcam recorder: one key to record, then trim and save |
-| [Signed](community-apps/signed/) | Sign a PDF and place text or dates on a copy |
-| [disktree](community-apps/disktree/) | Disk treemap: see what fills a volume, then remove it |
-| [Plain](community-apps/plain/) | Config/text editor: one file, Omarchy theme, careful saves. After install, `omarchy-default-editor plain` (Setup → Default → Editor) makes it the config/MIME/`$EDITOR` default |
-| [Omacalc](community-apps/omacalc/) | Simple calculator that follows the Omarchy theme |
-| [Omacut](community-apps/omacut/) | Video trimmer/editor (ffmpeg export) |
-| [Omawrite](community-apps/omawrite/) | Markdown writing app with auto-save and Omarchy theme |
-| [Folio](community-apps/folio/) | File manager: grid/list/columns, Space previews, Omarchy theme |
-| [Omaview](community-apps/omaview/) | Picture viewer and media player (Media Viewer in the launcher) |
-| [Hype](community-apps/hype/) | Markdown presentations with a visual slide editor; export to PDF or PowerPoint |
-| [Cards](community-apps/cards/) | Klondike solitaire in four card series |
-| [Checkmate](community-apps/checkmate/) | 3D chess for one or two players |
-| [Aether](community-apps/aether/) | Theme maker: extract a palette from a wallpaper and apply it as an Omarchy theme |
-| [omarchy-local-ai](community-apps/omarchy-local-ai/) | Local model engine for Flowtunes and Fantasi, running models in rootless Podman on the GPU (no pairing or tailnet sharing) |
-| [Omamail](community-apps/omamail/) | Gmail / Outlook / HEY / JMAP / IMAP mail and calendar app, with a bar widget |
-| [Flowtunes](community-apps/flowtunes/) | Endless music generated on your machine; needs omarchy-local-ai |
-| [Fantasi](community-apps/fantasi/) | Image, video and music maker; needs omarchy-local-ai (only the music model has been run) |
-| [Omareel](community-apps/omareel/) | Screen recorder and editor; records X11 through the gpu-screen-recorder Flatpak, and its overlays cannot be kept out of the capture |
+| App                                                          | What it does                                                                                                                                                                    |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Meeting Recorder](community-apps/omarchy-meeting-recorder/) | Mic + computer audio as two tracks, local whisper transcription, optional bar waveform                                                                                          |
+| [Monologue](community-apps/monologue/)                       | Webcam recorder: one key to record, then trim and save                                                                                                                          |
+| [Signed](community-apps/signed/)                             | Sign a PDF and place text or dates on a copy                                                                                                                                    |
+| [disktree](community-apps/disktree/)                         | Disk treemap: see what fills a volume, then remove it                                                                                                                           |
+| [Plain](community-apps/plain/)                               | Config/text editor: one file, Omarchy theme, careful saves. After install, `omarchy-default-editor plain` (Setup → Default → Editor) makes it the config/MIME/`$EDITOR` default |
+| [Omacalc](community-apps/omacalc/)                           | Simple calculator that follows the Omarchy theme                                                                                                                                |
+| [Omacut](community-apps/omacut/)                             | Video trimmer/editor (ffmpeg export)                                                                                                                                            |
+| [Omawrite](community-apps/omawrite/)                         | Markdown writing app with auto-save and Omarchy theme                                                                                                                           |
+| [Folio](community-apps/folio/)                               | File manager: grid/list/columns, Space previews, Omarchy theme                                                                                                                  |
+| [Omaview](community-apps/omaview/)                           | Picture viewer and media player (Media Viewer in the launcher)                                                                                                                  |
+| [Hype](community-apps/hype/)                                 | Markdown presentations with a visual slide editor; export to PDF or PowerPoint                                                                                                  |
+| [Cards](community-apps/cards/)                               | Klondike solitaire in four card series                                                                                                                                          |
+| [Checkmate](community-apps/checkmate/)                       | 3D chess for one or two players                                                                                                                                                 |
+| [Aether](community-apps/aether/)                             | Theme maker: extract a palette from a wallpaper and apply it as an Omarchy theme                                                                                                |
+| [omarchy-local-ai](community-apps/omarchy-local-ai/)         | Local model engine for Flowtunes and Fantasi, running models in rootless Podman on the GPU (no pairing or tailnet sharing)                                                      |
+| [Omamail](community-apps/omamail/)                           | Gmail / Outlook / HEY / JMAP / IMAP mail and calendar app, with a bar widget                                                                                                    |
+| [Flowtunes](community-apps/flowtunes/)                       | Endless music generated on your machine; needs omarchy-local-ai                                                                                                                 |
+| [Fantasi](community-apps/fantasi/)                           | Image, video and music maker; needs omarchy-local-ai (only the music model has been run)                                                                                        |
+| [Omareel](community-apps/omareel/)                           | Screen recorder and editor; records X11 through the gpu-screen-recorder Flatpak, and its overlays cannot be kept out of the capture                                             |
 
 Details: [`community-apps/README.md`](community-apps/README.md).
 
@@ -413,7 +413,7 @@ Details: [`community-apps/README.md`](community-apps/README.md).
 | Understand `setup` / `install` / `deploy` | [`docs/omaxian/install-scripts.md`](docs/omaxian/install-scripts.md) — TUI, `scripts/` roles, flags, re-run guide; desktop packages live in `scripts/setup.sh`                                                                                              |
 | Customize bar / dock / displays           | [`docs/omaxian/customize/`](docs/omaxian/customize/) — [bar](docs/omaxian/customize/bar.md) (incl. floating island), [dock](docs/omaxian/customize/dock.md), [displays](docs/omaxian/customize/displays.md), [settings](docs/omaxian/customize/settings.md) |
 | Install optional community plugins        | [`community-plugins/README.md`](community-plugins/README.md) — opt-in only; not installed by setup/install/deploy                                                                                                                                           |
-| Install optional community apps           | TUI, or `./scripts/install-community-apps.sh` — see [`community-apps/README.md`](community-apps/README.md)                                                                                                                                                   |
+| Install optional community apps           | TUI, or `./scripts/install-community-apps.sh` — see [`community-apps/README.md`](community-apps/README.md)                                                                                                                                                  |
 | Understand the port / bump upstream       | [`docs/omarchy-port/`](docs/omarchy-port/) — start with [migration](docs/omarchy-port/omarchy-migration.md) and [deltas](docs/omarchy-port/deltas.md)                                                                                                       |
 | Tinker with the Quickshell tree           | [`docs/quickshell/`](docs/quickshell/)                                                                                                                                                                                                                      |
 

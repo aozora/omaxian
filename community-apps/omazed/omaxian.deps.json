@@ -1,0 +1,13 @@
+{
+  "apt": [
+    "jq",
+    "fontconfig"
+  ],
+  "apt_build": [],
+  "manual": [
+    "Omazed only themes Zed; it does not install it. Zed is not in Debian: install it with zed.dev's installer (`curl -f https://zed.dev/install.sh | sh`, puts `zed` in ~/.local/bin). Omazed writes ~/.config/zed, which a Flatpak Zed may not read.",
+    "Needs Omaxian's omarchy-hook (run ./scripts/deploy.sh on an older checkout) for Zed to follow theme switches. Without it, run `omazed sync` after each switch.",
+    "Omaxian has no font switcher, so Zed's font follows `fc-match monospace` and only updates when you run `omazed sync`.",
+    "Uninstall: community-apps/omazed/uninstall.sh"
+  ]
+}

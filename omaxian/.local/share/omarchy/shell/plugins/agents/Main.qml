@@ -446,6 +446,10 @@ Item {
       || numberValue(p.todaySessions) > 0 || (p.limits && p.limits.length > 0)
       || (p.accounts && p.accounts.length > 0) || !!p.balance || !!p.spend
       || (p.ready === true && p.tierLabel !== "")
+      // X11 delta: an installed CLI whose sign-in the collector can't use (Cursor's
+      // OS keyring, Grok's unified login) reports a status and no numbers; show it
+      // so the panel can say what is wrong instead of hiding the agent.
+      || (p.ready === true && p.usageStatusText !== "")
   }
 
   // A prepaid agent's credit ledger. Like rate limits, the balance is

@@ -6,7 +6,7 @@ monospace font. Can also be other
 apps' Open and Save dialogs via `folio chooser` (xdg-desktop-portal).
 
 Port of [omacom/folio](https://github.com/omacom/folio) (upstream commit
-`e759cc9`, v0.8.4, pinned in `.omaxian-upstream-commit`). Full upstream docs:
+`ade02c9`, v0.8.7, pinned in `.omaxian-upstream-commit`). Full upstream docs:
 [`README.upstream.md`](README.upstream.md).
 
 This is a **standalone app**, not a Quickshell plugin. It lives under
@@ -20,7 +20,7 @@ This is a **standalone app**, not a Quickshell plugin. It lives under
 | Runtime dep `qt6-wayland` | Not installed. Uses XCB via `qt6-qpa-plugins` |
 | Plugins under `/usr/share/folio/plugins` (`FOLIO_PACKAGED_PLUGINS`, from the CMake install prefix) | `~/.local/share/folio/plugins`, which Folio reads as well. The build keeps upstream's `/usr` default; `folio.pro` defines the same path |
 | `cmake --install` lays out the package | Not used. `install.sh` copies the files into `~/.local` and rewrites the `Exec=` paths |
-| `org.freedesktop.FileManager1.service` starts Folio for other apps' "Show in folder" | Shipped in `share/` but not installed, so Folio doesn't take that over from the file manager you already use. Opt in below |
+| `org.omarchy.folio.FileManager1.service` starts Folio for other apps' "Show in folder" | Shipped in `share/` but not installed, so Folio doesn't take that over from the file manager you already use. Opt in below |
 | Portal/DBus under `/usr/share/…` with `Exec=/usr/bin/folio` | `~/.local/share/xdg-desktop-portal/portals/` + `~/.local/share/dbus-1/services/` with `Exec=~/.local/bin/folio` |
 | `hyprland-portals.conf` + `systemctl --user restart` | Document `~/.config/xdg-desktop-portal/portals.conf` (XDG desktop `i3`); restart portal however the host runs it |
 | Corner radius from `hyprctl` | Unchanged; gated on `HYPRLAND_INSTANCE_SIGNATURE` (square on i3) |
@@ -61,7 +61,7 @@ Build: `cmake` + `qt6-base-dev` + `qt6-declarative-dev` + `libglib2.0-dev` +
 `libfontconfig-dev` + `zlib1g-dev`, or `qmake6` against `folio.pro`. Stock Devuan Excalibur Qt 6.8 is
 enough.
 
-Bundled plugins (Dropbox, LocalSend, Tailscale) soft-fail when those binaries
+Bundled plugins (Dropbox, LocalSend, Tailscale, Transcode) soft-fail when those binaries (`magick`, `ffmpeg` for Transcode)
 are missing.
 
 ## Install
@@ -91,7 +91,7 @@ via `CMAKE_PREFIX_PATH` and skips Qt runtime packages (QML modules,
 | `~/.local/share/xdg-desktop-portal/portals/folio.portal` | portal impl declaration |
 | `~/.local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.folio.service` | D-Bus activation for `folio chooser` |
 | `~/.local/share/icons/hicolor/scalable/apps/folio.svg` | icon |
-| `~/.local/share/folio/plugins/` | Dropbox / LocalSend / Tailscale plugins |
+| `~/.local/share/folio/plugins/` | Dropbox / LocalSend / Tailscale / Transcode plugins |
 
 Make Folio the default folder handler (also used by `omarchy-launch-files` /
 Super+Shift+F):
@@ -125,8 +125,8 @@ answered before):
 
 ```bash
 sed "s|^Exec=/usr/bin/folio|Exec=$HOME/.local/bin/folio|" \
-  community-apps/folio/share/org.freedesktop.FileManager1.service \
-  > ~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service
+  community-apps/folio/share/org.omarchy.folio.FileManager1.service \
+  > ~/.local/share/dbus-1/services/org.omarchy.folio.FileManager1.service
 ```
 
 ## Smoke check
@@ -149,7 +149,8 @@ rm -f ~/.local/share/applications/folio-chooser.desktop
 rm -f ~/.local/share/icons/hicolor/scalable/apps/folio.svg
 rm -f ~/.local/share/xdg-desktop-portal/portals/folio.portal
 rm -f ~/.local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.folio.service
-rm -f ~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service  # only if it is Folio's
+rm -f ~/.local/share/dbus-1/services/org.omarchy.folio.FileManager1.service
+rm -f ~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service  # pre-0.8.7 name; only if it is Folio's
 rm -rf ~/.local/share/folio
 ```
 

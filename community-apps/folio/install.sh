@@ -225,7 +225,7 @@ needs_qml_wrapper() {
 install_plugins() {
   mkdir -p "$PLUGIN_DIR"
   # Replace the stock set so an older deploy does not leave stale plugin files.
-  rm -rf "$PLUGIN_DIR/dropbox" "$PLUGIN_DIR/localsend" "$PLUGIN_DIR/tailscale"
+  rm -rf "$PLUGIN_DIR/dropbox" "$PLUGIN_DIR/localsend" "$PLUGIN_DIR/tailscale" "$PLUGIN_DIR/transcode"
   cp -a "$ROOT/plugins/." "$PLUGIN_DIR/"
   # Plugin helpers are executed; keep execute bits from the tree.
   find "$PLUGIN_DIR" -type f \( -name 'status' -o -name 'link' -o -name 'filestatus' -o -name 'machines' -o -name 'send' \) -exec chmod 0755 {} +

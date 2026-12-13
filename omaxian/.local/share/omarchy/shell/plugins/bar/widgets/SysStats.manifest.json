@@ -4,8 +4,8 @@
   "name": "SysStats",
   "version": "1.0.0",
   "author": "omaxian",
-  "description": "Local SysStats widget",
+  "description": "Deprecated: no longer on the default bar. Kept so existing layouts that use it keep working.",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "SysStats.qml" },
-  "barWidget": { "displayName": "SysStats", "category": "Local", "allowMultiple": false }
+  "barWidget": { "displayName": "SysStats (deprecated)", "deprecated": true, "category": "Local", "allowMultiple": false }
 }

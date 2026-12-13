@@ -200,7 +200,7 @@ entries to change the bar:
   "center": [ { "id": "omaxian.media" }, { "id": "omarchy.clock" } ],
   "right":  [
     { "id": "omaxian.controlpanel" }, { "id": "omarchy.weather" },
-    { "id": "omaxian.sysstats" }, { "id": "omarchy.keyboard-layout" },
+    { "id": "omarchy.keyboard-layout" },
     { "id": "omarchy.network" }, { "id": "omaxian.vpn" }, { "id": "omaxian.updates" },
     { "id": "omaxian.notifications" }, { "id": "omaxian.help" },
     { "id": "omarchy.indicators" }, { "id": "omarchy.tray" },
@@ -238,9 +238,16 @@ Omaxian widgets (`omaxian.*`, port-authored — see `docs/omarchy-port/deltas.md
 
 ```
 omaxian.menu  omaxian.mode  omaxian.media  omaxian.controlpanel
-omaxian.sysstats  omaxian.vpn  omaxian.updates  omaxian.notifications  omaxian.help
+omaxian.vpn  omaxian.updates  omaxian.notifications  omaxian.help
 omaxian.powermenu  omaxian.wallpapers  omaxian.themes  omaxian.dock  omaxian.monitor
 ```
+
+`omaxian.sysstats` (CPU / GPU / RAM chip) is deprecated: it is no longer on
+the default bar and `scripts/setup.sh` no longer installs `radeontop` /
+`intel-gpu-tools` for it. A layout that already lists it keeps working, and
+Settings shows it there as *SysStats (deprecated)*. Settings → Bar no longer
+offers it to add: any widget whose manifest sets `barWidget.deprecated: true`
+is hidden from the available list.
 
 `local.mpd` is retired — MPD shows up in `omaxian.media` through `mpDris2`.
 `omarchy.keyboard-layout` click cycles the XKB group (`xkb-switch` /
