@@ -26,6 +26,7 @@ the panel and its actions in full.
 | Sandbox mounts systemd-resolved's `resolv.conf` | Mounts whatever `/etc/resolv.conf` links to under `/run` |
 | Tests use the author's home paths | `hound-apply-check.sh` runs from any checkout |
 | `hound-credcheck.sh` | Not shipped (author-specific; rewrites `~/.hermes/.env`) |
+| **commit** runs `chezmoi add` on a changed folder, taking everything in it | Adds the folder alone (`--recursive=false`); a mode it cannot record is reported |
 
 ## Dependencies
 
@@ -68,6 +69,8 @@ while nothing has drifted unless "show the count when everything is clean" is on
 
 ```bash
 sh community-plugins/io.github.dadofsambonzuki.chezmoi-hound/tests/hound-apply-check.sh
+# needs chezmoi; uses a throwaway $HOME
+sh community-plugins/io.github.dadofsambonzuki.chezmoi-hound/tests/hound-add-check.sh
 ```
 
 ## License
