@@ -1,8 +1,8 @@
 # Pre-built binary for install.sh (see community-apps/lib/prebuilt.sh).
 # Written by .github/workflows/community-apps.yml — do not edit by hand.
-url=https://github.com/aozora/omaxian/releases/download/apps-edd1897/omarchy-local-ai-edd1897-x86_64-linux.tar.gz
-sha256=65be277520a0bf88d88959642c76fc6b3801ec8c6604d9ff0c95115f499b7484
-tree=edd18979f61bae8a1686ec4139e14501f2512f48
-src=20f58ef68b28d5659aa7cf8a7460066ef20889485e4e0ec095c9f8585f3c08c3
-bin=omarchy-local-ai-edd1897-x86_64-linux/omarchy-local-ai
+url=https://github.com/aozora/omaxian/releases/download/apps-7e6fa9d/omarchy-local-ai-7e6fa9d-x86_64-linux.tar.gz
+sha256=16ec6671efcb0bac2f3931725baf27d2573513e26a483cea9fd975f7c8bf5739
+tree=7e6fa9d17241c15d35d6f6f60697e475e15535b6
+src=c91bebf1752b2e75de3b34ebe4534ff7a8eea347ff49ae55dc8c9546e0dcb34c
+bin=omarchy-local-ai-7e6fa9d-x86_64-linux/omarchy-local-ai
 arch=x86_64
