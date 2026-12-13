@@ -815,7 +815,22 @@ case "$action" in
                     ;;
             esac
 
-            if chez add "$HOME/$path" >/dev/null 2>&1; then
+            # Omaxian: a folder is never added with its contents. `add` recurses
+            # by default, so a folder whose only drift is its mode would sweep
+            # everything unmanaged inside it into the source (a few memory files
+            # under .claude/projects meant every session transcript). Managed
+            # files inside have their own status lines and are captured there.
+            if [ -d "$HOME/$path" ] && [ ! -L "$HOME/$path" ]; then
+                chez add --recursive=false "$HOME/$path" >/dev/null 2>&1
+                # Some modes (0770) have no source spelling, and `add` still
+                # succeeds: only a clean status means it was captured.
+                if left=$(chez status --recursive=false "$HOME/$path" 2>/dev/null) && [ -z "$left" ]; then
+                    printf 'captured: %s\n' "$path" >>"$work/captured"
+                    captured=$((captured + 1))
+                else
+                    printf 'could not capture the folder itself, check its permissions: %s\n' "$path" >>"$work/left"
+                fi
+            elif chez add "$HOME/$path" >/dev/null 2>&1; then
                 printf 'captured: %s\n' "$path" >>"$work/captured"
                 captured=$((captured + 1))
             else
