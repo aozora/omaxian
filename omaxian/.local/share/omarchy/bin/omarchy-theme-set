@@ -188,6 +188,15 @@ reload_dunst() {
 }
 
 # ---- GTK (Option A): only the icon theme + light/dark variant ------------
+icon_theme_installed() {
+  local dir data_dirs
+  IFS=: read -ra data_dirs <<<"${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  for dir in "$HOME/.icons" "${XDG_DATA_HOME:-$HOME/.local/share}/icons" "${data_dirs[@]/%//icons}"; do
+    [[ -f $dir/$1/index.theme ]] && return 0
+  done
+  return 1
+}
+
 reload_gtk() {
   # xsettingsd runs with `--config ~/.config/i3/xsettingsd` (scripts/i3_autostart);
   # fall back to the XDG path for a stock setup.
@@ -198,6 +207,14 @@ reload_gtk() {
   [[ ${icon:-} =~ ^[A-Za-z0-9._+-]*$ ]] || icon=""
   local prefer_dark=1
   [[ $theme_mode == light ]] && prefer_dark=0
+
+  # Upstream themes name Yaru variants, which Debian may not have. Qt resolves
+  # nothing under a missing theme, not even hicolor, so tray icons turn into
+  # checkerboards.
+  if [[ -n $icon ]] && ! icon_theme_installed "$icon"; then
+    icon="Papirus-Dark"
+    (( prefer_dark )) || icon="Papirus-Light"
+  fi
 
   local g3="$HOME/.config/gtk-3.0/settings.ini" g4="$HOME/.config/gtk-4.0/settings.ini"
   for gf in "$g3" "$g4"; do

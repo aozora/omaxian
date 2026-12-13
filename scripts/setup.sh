@@ -116,6 +116,8 @@ REQUIRED=(
 	qt6-image-formats-plugins
 	# fonts + icons
 	fontconfig fonts-jetbrains-mono fonts-noto-color-emoji papirus-icon-theme
+	# Yaru variants named by the stock themes (icons.theme)
+	yaru-theme-icon
 )
 
 # Recommended: every widget/panel people actually use.
