@@ -66,6 +66,8 @@
   "style.icons": {"icon": "󰠱", "label": "Icons", "provider": "icon-sets"},
   "style.theme-install": {"icon": "󰸌", "label": "Install Theme", "action": "omarchy-launch-floating-terminal-with-presentation omarchy-theme-install"},
   "style.theme-remove": {"icon": "󰸌", "label": "Remove Theme", "when": "compgen -G \"$HOME/.config/omarchy/themes/*/\"", "action": "omarchy-theme-remove"},
+  "style.icons-install": {"icon": "󰠱", "label": "Install Icons", "action": "omarchy-launch-floating-terminal-with-presentation omarchy-icons-install"},
+  "style.icons-remove": {"icon": "󰠱", "label": "Remove Icons", "when": "[[ -n $(find \"$HOME/.config/omarchy/icons\" -mindepth 1 -maxdepth 1 -type d 2>/dev/null) ]]", "action": "omarchy-icons-remove"},
   "style.windows": {"icon": "󰖲", "label": "Windows"},
   "style.windows.gaps-on": {"icon": "", "label": "Window Gaps On", "when": "[[ -f $HOME/.local/state/omarchy/toggles/i3/window-no-gaps.conf ]]", "action": "omarchy-toggle-window-gaps"},
   "style.windows.gaps-off": {"icon": "", "label": "Window Gaps Off", "when": "[[ ! -f $HOME/.local/state/omarchy/toggles/i3/window-no-gaps.conf ]]", "action": "omarchy-toggle-window-gaps"},
