@@ -10,11 +10,14 @@ Port of [omacom/omaview](https://github.com/omacom/omaview) (upstream commit
 
 This is a **standalone app**, not a Quickshell plugin. It lives under
 `community-apps/` so `./scripts/deploy.sh` never copies it into `$HOME`.
+`scripts/setup.sh` installs it by default as the desktop's picture viewer
+(skipped with `--minimal`).
 
 ## Omaxian deltas
 
 | Upstream (Omarchy / Hyprland) | This port |
 | ----------------------------- | --------- |
+| Default viewer set by the Omarchy system install | `install.sh` makes Media Viewer the default for `image/*` types with no default, or set to `feh` / `viewnior` |
 | Arch package / `omarchy-pkgs` | Debian `install.sh` → `~/.local` |
 | Runtime dep `qt6-wayland` | Not installed. Uses XCB via `qt6-qpa-plugins` |
 | Wayland idle-inhibit (`zwp_idle_inhibit` + GuiPrivate) | `org.freedesktop.ScreenSaver` over D-Bus, then `xdg-screensaver suspend` on the window XID (fits xss-lock) |

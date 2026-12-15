@@ -26,5 +26,4 @@ mkdir -p "$(dirname "$CURRENT_BACKGROUND_LINK")"
 ln -nsf "$BACKGROUND" "$CURRENT_BACKGROUND_LINK"
 
 command -v hsetroot >/dev/null 2>&1 && hsetroot -cover "$BACKGROUND" || \
-  { command -v feh >/dev/null 2>&1 && feh --bg-fill "$BACKGROUND"; } || \
   { command -v xwallpaper >/dev/null 2>&1 && xwallpaper --zoom "$BACKGROUND"; } || true

@@ -148,13 +148,13 @@ do that without renaming workspaces, which would break Super+1…0.
 ## Wallpaper
 
 `omarchy-theme-bg-set` / `~/.config/i3/wallpaper.sh` paint **one** image on
-the X root with `hsetroot -cover` (then `feh --bg-fill`, then
+the X root with `hsetroot -cover` (then
 `xwallpaper --zoom`). That is a single pixmap for the whole virtual desktop,
 not a separate file per output. A 16:10 laptop plus a 16:9 HDMI will crop
 the same file differently on each screen.
 
 Per-output images would need a setter that talks to each RandR output
-(e.g. `feh --no-xinerama` with one file per screen, or `nitrogen`). That is
+(e.g. `nitrogen`). That is
 not wired yet. The picker in Control Panel still chooses one path and
 updates `~/.local/state/omarchy/current/background`.
 

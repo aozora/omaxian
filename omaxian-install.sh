@@ -671,7 +671,8 @@ choose_apps() {
 	fi
 
 	while IFS=$'\t' read -r dir name; do
-		[[ -n $dir ]] || continue
+		# omaview is installed by setup.sh
+		[[ -n $dir && $dir != "omaview" ]] || continue
 		tag=$(app_checklist_tag "$dir")
 		if [[ -n ${tag_to_dir[$tag]:-} ]]; then
 			tag=$dir
