@@ -8,7 +8,7 @@ This checkout has these trees:
 - `omarchy-quattro/` — pinned clone of upstream Omarchy. Treat it as **read-only**. Do not edit it. `scripts/setup.sh` / `scripts/install.sh` clone it; it is gitignored.
 - `omaxian/` — the port. Edit here. `./scripts/deploy.sh` copies it into `$HOME`.
 - `community-plugins/` — optional third-party Quickshell plugin ports (not deployed; install into `~/.config/omarchy/plugins/`).
-- `community-apps/` — optional standalone app ports (GTK/Qt/…; not deployed; each ships its own `install.sh`).
+- `community-apps/` — optional standalone app ports (GTK/Qt/…; not deployed; each ships its own `install.sh`). Exception: `scripts/setup.sh` installs `omaview` (Media Viewer), the default picture viewer.
 
 First-time install: `./omaxian-install.sh` or `curl …/bootstrap.sh | bash`. See `README.md` for install, keybinds, and the list of things that are not 1:1 with Omarchy. Porting notes live in `docs/omarchy-port/`.
 

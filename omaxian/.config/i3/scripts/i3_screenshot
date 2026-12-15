@@ -25,11 +25,18 @@ notify_shot() {
 	"${args[@]}" "$1"
 }
 
+# Media Viewer (community-apps/omaview, installed by scripts/setup.sh)
+view_picture () {
+	local viewer
+	viewer="$(command -v omaview || echo "$HOME/.local/bin/omaview")"
+	[[ -x $viewer ]] && "$viewer" "$1"
+}
+
 # notify and view screenshot
 notify_view () {
 	notify_shot "Copied to clipboard."
 	paplay /usr/share/sounds/freedesktop/stereo/screen-capture.oga &>/dev/null &
-	viewnior ${dir}/"$file"
+	view_picture "$dir/$file"
 	if [[ -e "$dir/$file" ]]; then
 		notify_shot "Screenshot Saved."
 	else

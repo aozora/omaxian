@@ -245,6 +245,20 @@ EOF
   fi
 }
 
+# Make Media Viewer the default for pictures. A viewer the user picked
+# themselves is left alone; only unset, feh and viewnior are replaced.
+set_picture_defaults() {
+  command -v xdg-mime >/dev/null 2>&1 || return 0
+  local types type current
+  types=$(sed -n 's/^MimeType=//p' "$APP_DIR/$NAME.desktop" | tr ';' '\n' | grep '^image/')
+  for type in $types; do
+    current=$(xdg-mime query default "$type" 2>/dev/null || true)
+    case $current in
+      ""|"$NAME.desktop"|feh.desktop|viewnior.desktop) xdg-mime default "$NAME.desktop" "$type" ;;
+    esac
+  done
+}
+
 use_local_qt_if_present
 BUILT_BIN="$ROOT/build/omaview"
 if prebuilt_fetch omaview; then
@@ -259,6 +273,7 @@ else
   "$ROOT/bin/build"
 fi
 install_files
+set_picture_defaults
 
 cat <<EOF
 

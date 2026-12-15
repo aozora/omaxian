@@ -180,6 +180,7 @@ sudo ./scripts/setup.sh --deploy     # then run install.sh + deploy.sh as you
 | Packages | Arrays `REQUIRED`, `RECOMMENDED`, `OPTIONAL` in the script. Skips names this suite does not ship; warns (e.g. `quickshell` on Debian &lt; 13 / Devuan). |
 | Session | Enables `use-session-dbus` in `/etc/X11/Xsession.options` so Quickshell reaches the bus. |
 | Privileged helper | Installs root-owned `/usr/local/libexec/omaxian/omarchy-dns`. |
+| Media Viewer | Installs [`community-apps/omaview`](../../community-apps/omaview/) into the target user’s `~/.local` as the picture viewer (not with `--minimal`). |
 | Fonts | Copies bundled fonts into the target user’s `~/.local/share/fonts` and runs `fc-cache`. |
 | Idempotent | Safe to re-run. |
 

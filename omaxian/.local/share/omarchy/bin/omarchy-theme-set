@@ -278,7 +278,7 @@ reload_icons() {
   omarchy-theme-set-icons || true
 }
 
-# ---- background: pick from the theme, symlink, set with xwallpaper/feh ---
+# ---- background: pick from the theme, symlink, set with xwallpaper/hsetroot ---
 set_background() {
   local dir="$CURRENT_THEME_PATH/backgrounds" bg
   [[ -d $dir ]] || return 0
@@ -289,8 +289,8 @@ set_background() {
   ln -nsf "$bg" "$CURRENT_BACKGROUND_LINK"
   if command -v xwallpaper >/dev/null 2>&1; then
     xwallpaper --zoom "$bg" || true
-  elif command -v feh >/dev/null 2>&1; then
-    feh --no-fehbg --bg-fill "$bg" || true
+  elif command -v hsetroot >/dev/null 2>&1; then
+    hsetroot -cover "$bg" || true
   fi
 }
 

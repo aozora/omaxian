@@ -97,7 +97,7 @@ REQUIRED=(
 	# network / bluetooth / audio / power / brightness
 	network-manager bluez rfkill pulseaudio-utils brightnessctl upower
 	# wallpaper, lock, idle
-	feh hsetroot i3lock xss-lock
+	hsetroot i3lock xss-lock
 	# launcher window-raise, clipboard, live GTK theme push
 	xdotool xclip xsettingsd
 	# python input-focus helper + i3 IPC (alternating splits) + plugin live watch
@@ -125,8 +125,8 @@ RECOMMENDED=(
 	# media keys / MPRIS (omaxian.media). MPD stack omitted — `mpd` postinst
 	# fails on Devuan/sysvinit; install mpd/mpdris2/mpc yourself if wanted.
 	playerctl
-	# screenshots + viewer + `convert` for the colour-picker swatch
-	maim flameshot viewnior imagemagick
+	# screenshots + `convert` for the colour-picker swatch
+	maim flameshot imagemagick
 	# Trigger → Capture → Text / QR Code
 	tesseract-ocr tesseract-ocr-eng zbar-tools
 	# region picker for screen recording (gpu-screen-recorder via Flatpak)
@@ -291,6 +291,31 @@ if (( RUN_DEPLOY )); then
 		omaxian_msg "running install.sh + deploy.sh as $TARGET_USER"
 		sudo -u "$TARGET_USER" -H env OMAXIAN_NESTED=1 bash -c \
 			"cd '$REPO_DIR' && '$SCRIPT_DIR/install.sh' && '$SCRIPT_DIR/deploy.sh'"
+	fi
+fi
+
+# --- Media Viewer (community-apps/omaview), the picture viewer ----------------
+# Packages are installed here as root; the app itself goes to the target user's
+# ~/.local. A failure is reported and does not abort the rest of setup.
+VIEWER_DIR="$REPO_DIR/community-apps/omaview"
+
+viewer_apt() {
+	local p pkgs=()
+	while read -r p; do
+		if apt-cache show "$p" >/dev/null 2>&1; then pkgs+=("$p"); fi
+	done < <(jq -r ".$1 // [] | .[]" "$VIEWER_DIR/omaxian.deps.json")
+	(( ${#pkgs[@]} )) && apt-get install -y --no-remove "${pkgs[@]}"
+}
+
+viewer_install() {
+	sudo -u "$TARGET_USER" -H "$VIEWER_DIR/install.sh" --skip-apt "$@"
+}
+
+if (( WITH_RECOMMENDED )) && [[ $TARGET_USER != root ]]; then
+	omaxian_step "installing Media Viewer"
+	# No usable pre-built binary: add the build packages and compile.
+	if ! { viewer_apt apt && { viewer_install || { viewer_apt apt_build && viewer_install --from-source; }; }; }; then
+		omaxian_err "Media Viewer not installed; retry: ./community-apps/omaview/install.sh"
 	fi
 fi
 
