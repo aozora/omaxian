@@ -1,0 +1,66 @@
+#!/bin/bash
+# Give GTK and Qt applications the light or dark variant of the current theme.
+# Dark unless the theme says it is light. Qt follows GTK through
+# QT_QPA_PLATFORMTHEME=gtk3. Run by omarchy-theme-set and at login.
+#
+#   omarchy-theme-set-gtk [light|dark]
+#
+# A GTK theme other than Adwaita/Adwaita-dark is the user's choice and is kept.
+
+mode=${1:-}
+colors="$HOME/.local/state/omarchy/current/theme/colors.toml"
+[[ -n $mode ]] || mode=$(omarchy-theme-color --file "$colors" mode 2>/dev/null)
+
+if [[ $mode == light ]]; then
+  theme=Adwaita prefer_dark=0 scheme=prefer-light
+else
+  theme=Adwaita-dark prefer_dark=1 scheme=prefer-dark
+fi
+
+ours() { [[ -z $1 || $1 == Adwaita || $1 == Adwaita-dark ]]; }
+
+# set_key <file> <key> <value>: replace the line, or add it
+set_key() {
+  if grep -q "^$2=" "$1"; then
+    sed -i --follow-symlinks "s|^$2=.*|$2=$3|" "$1"
+  else
+    sed -i --follow-symlinks "/^\[Settings\]/a $2=$3" "$1"
+  fi
+}
+
+# ---- GTK 3 and 4 ----------------------------------------------------------
+for ini in "$HOME/.config/gtk-3.0/settings.ini" "$HOME/.config/gtk-4.0/settings.ini"; do
+  mkdir -p "${ini%/*}"
+  grep -q '^\[Settings\]' "$ini" 2>/dev/null || echo '[Settings]' >>"$ini"
+  set_key "$ini" gtk-application-prefer-dark-theme "$prefer_dark"
+  ours "$(sed -n 's/^gtk-theme-name=//p' "$ini" | head -n1)" && set_key "$ini" gtk-theme-name "$theme"
+done
+
+# ---- GTK 2 ----------------------------------------------------------------
+rc="$HOME/.gtkrc-2.0"
+if ours "$(sed -n 's/^gtk-theme-name="\(.*\)"/\1/p' "$rc" 2>/dev/null | head -n1)"; then
+  if grep -q '^gtk-theme-name=' "$rc" 2>/dev/null; then
+    sed -i --follow-symlinks "s|^gtk-theme-name=.*|gtk-theme-name=\"$theme\"|" "$rc"
+  else
+    echo "gtk-theme-name=\"$theme\"" >>"$rc"
+  fi
+fi
+
+# ---- running X apps (XSETTINGS) ------------------------------------------
+xs="$HOME/.config/i3/xsettingsd"
+[[ -f $xs ]] || xs="$HOME/.config/xsettingsd/xsettingsd.conf"
+if [[ -f $xs ]] && ours "$(sed -n 's/^Net\/ThemeName "\(.*\)"/\1/p' "$xs" | head -n1)"; then
+  sed -i --follow-symlinks "s|^Net/ThemeName .*|Net/ThemeName \"$theme\"|" "$xs"
+  pkill -HUP -x xsettingsd 2>/dev/null
+fi
+
+# ---- libadwaita, Flatpak and the settings portal -------------------------
+if command -v gsettings >/dev/null 2>&1; then
+  schema=org.gnome.desktop.interface
+  gsettings set $schema color-scheme "$scheme" 2>/dev/null
+  current=$(gsettings get $schema gtk-theme 2>/dev/null)
+  current=${current//\'/}
+  ours "$current" && gsettings set $schema gtk-theme "$theme" 2>/dev/null
+fi
+
+exit 0
