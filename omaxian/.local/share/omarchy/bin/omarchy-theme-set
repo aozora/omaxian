@@ -229,6 +229,7 @@ reload_gtk() {
     sed -i -E "s|^(Net/IconThemeName ).*|\1\"$icon\"|" "$xs"
     pkill -SIGHUP -x xsettingsd 2>/dev/null || true
   fi
+  omarchy-theme-set-gtk "$theme_mode"
 }
 
 # ---- terminals: SIGUSR1 live reload (they import current/theme/*) --------
