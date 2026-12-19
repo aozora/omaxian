@@ -1,9 +1,9 @@
 # Pre-built binary for install.sh (see community-apps/lib/prebuilt.sh).
 # Written by .github/workflows/community-apps.yml — do not edit by hand.
-url=https://github.com/aozora/omaxian/releases/download/apps-71581d4/folio-71581d4-x86_64-linux.tar.gz
-sha256=2770aed530c3ee602d498ca1bd3b7764e554781be1aad8ff656cd8e9b333a265
-tree=71581d41c42f5440d582c6ae003e8bc69c937e6f
-src=7b2eaaab44098c37da6edf9da785f3e5bab0b603c7028db9deea95adb9b0b88e
-bin=folio-71581d4-x86_64-linux/folio
+url=https://github.com/aozora/omaxian/releases/download/apps-7e6fa9d/folio-7e6fa9d-x86_64-linux.tar.gz
+sha256=a9f44b8a62e07960858900b0076c6de7cc676e20c249ce606e16f690082c117a
+tree=7e6fa9d17241c15d35d6f6f60697e475e15535b6
+src=e7f6d16e93663a5f30c452cba6d7b0cbf38585f3b10c9390fb399860a8be5bec
+bin=folio-7e6fa9d-x86_64-linux/folio
 arch=x86_64
 qt=6.8

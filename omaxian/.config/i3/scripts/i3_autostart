@@ -55,6 +55,11 @@ if ! pidof xsettingsd >/dev/null; then
 	xsettingsd --config="$idir"/xsettingsd &
 fi
 
+# GTK and Qt apps: light or dark, as the current theme says.
+if command -v omarchy-theme-set-gtk >/dev/null 2>&1; then
+	omarchy-theme-set-gtk &
+fi
+
 # polkit agent (pkexec / Synaptic / sudo GUI prompts)
 "$idir"/scripts/i3_polkit
 
