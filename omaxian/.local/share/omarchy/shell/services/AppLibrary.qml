@@ -68,14 +68,21 @@ Item {
     if (list.length === 0) return []
     // Drop any AppImage whose name already exists as a real desktop entry
     // (AppImageLauncher / appimaged integration).
+    // Also drop one that an entry runs: Gear Lever adds the version to the
+    // name, so names alone would list the app twice.
     var taken = {}
+    var commands = []
     var vals = DesktopEntries.applications.values || []
-    for (var i = 0; i < vals.length; i++)
+    for (var i = 0; i < vals.length; i++) {
       taken[String((vals[i] && vals[i].name) || "").toLowerCase()] = true
+      commands.push(String((vals[i] && vals[i].execString) || ""))
+    }
     var out = []
     for (var j = 0; j < list.length; j++) {
       var name = list[j].name
       if (taken[String(name).toLowerCase()]) continue
+      var path = String(list[j].path)
+      if (commands.some(function (c) { return c.indexOf(path) !== -1 })) continue
       out.push({
         id: "appimage://" + list[j].path,
         name: name,

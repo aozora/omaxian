@@ -220,7 +220,6 @@ reload_gtk() {
   for gf in "$g3" "$g4"; do
     [[ -f $gf ]] || continue
     [[ -n $icon ]] && sed -i -E "s|^(gtk-icon-theme-name=).*|\1$icon|" "$gf"
-    sed -i -E "s|^(gtk-application-prefer-dark-theme=).*|\1$prefer_dark|" "$gf"
   done
   if [[ -f $HOME/.gtkrc-2.0 && -n $icon ]]; then
     sed -i -E "s|^(gtk-icon-theme-name=).*|\1\"$icon\"|" "$HOME/.gtkrc-2.0"
