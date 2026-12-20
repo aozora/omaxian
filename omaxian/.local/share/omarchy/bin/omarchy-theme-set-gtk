@@ -12,9 +12,9 @@ colors="$HOME/.local/state/omarchy/current/theme/colors.toml"
 [[ -n $mode ]] || mode=$(omarchy-theme-color --file "$colors" mode 2>/dev/null)
 
 if [[ $mode == light ]]; then
-  theme=Adwaita prefer_dark=0 scheme=prefer-light
+  theme=Adwaita scheme=prefer-light
 else
-  theme=Adwaita-dark prefer_dark=1 scheme=prefer-dark
+  theme=Adwaita-dark scheme=prefer-dark
 fi
 
 ours() { [[ -z $1 || $1 == Adwaita || $1 == Adwaita-dark ]]; }
@@ -29,10 +29,12 @@ set_key() {
 }
 
 # ---- GTK 3 and 4 ----------------------------------------------------------
+# Only the theme name changes live. prefer-dark stays off: a running app reads
+# it once and would keep the dark variant after a switch to a light theme.
 for ini in "$HOME/.config/gtk-3.0/settings.ini" "$HOME/.config/gtk-4.0/settings.ini"; do
   mkdir -p "${ini%/*}"
   grep -q '^\[Settings\]' "$ini" 2>/dev/null || echo '[Settings]' >>"$ini"
-  set_key "$ini" gtk-application-prefer-dark-theme "$prefer_dark"
+  set_key "$ini" gtk-application-prefer-dark-theme 0
   ours "$(sed -n 's/^gtk-theme-name=//p' "$ini" | head -n1)" && set_key "$ini" gtk-theme-name "$theme"
 done
 
