@@ -102,7 +102,7 @@ Plan and rationale:
 | [`fantasi`](fantasi/) | Fantasi (Qt Quick image, video and music maker; needs omarchy-local-ai) | [omacom/fantasi](https://github.com/omacom/fantasi) `0.3.4` (`d68ae03`) | Ported (only the music model has been run). Pre-built binary from CI |
 | [`omareel`](omareel/) | Omareel (Qt Quick + Rust screen recorder and editor) | [omacom/omareel](https://github.com/omacom/omareel) `0.5.0` (`006ce2d`) | Ported (X11 recording through Flatpak gpu-screen-recorder; overlays cannot be kept out of the capture) |
 | [`omamail`](omamail/) | Omamail (NSH mail and calendar; upstream binary) | [huacnlee/omamail](https://github.com/huacnlee/omamail) `0.15.3` (`7a88720`) | Ported (installs upstream's release; small bar widget). Replaces the plugin port |
-| [`omazed`](omazed/) | Omazed (Zed theme synced to the Omarchy theme; bash) | [APS6/omazed](https://github.com/APS6/omazed) `2.3.0` (`2a3cf40`) | Ported (needs `omarchy-hook`; Zed itself installed separately; no font-set or glassy windows) |
+| [`omazed`](omazed/) | Omazed (Zed theme synced to the Omarchy theme; bash) | [APS6/omazed](https://github.com/APS6/omazed) `2.3.1` (`92af225`) | Ported (needs `omarchy-hook`; Zed itself installed separately; no font-set) |
 
 ## Install
 
