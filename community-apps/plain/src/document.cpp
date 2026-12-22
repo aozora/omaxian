@@ -89,6 +89,26 @@ QString groupName(gid_t gid) {
 }
 }
 
+// `from` as it was before the move, through any links in its folder. Not
+// cleaned lexically first, so a `..` that cleanPath() kept still fails here.
+static QString canonicalBefore(const QString &from) {
+    const QFileInfo info(from);
+    const QString folder = QFileInfo(info.path()).canonicalFilePath();
+    return folder.isEmpty() ? QString() : QDir::cleanPath(folder + "/" + info.fileName());
+}
+
+// Where a save to `path` goes: the file through any links, or for a new
+// file (a dangling link's too) the path canonicalFilePath() gives once a
+// save has made it.
+static QString targetOf(const QString &path) {
+    const QFileInfo info(path);
+    if (info.exists())
+        return info.canonicalFilePath();
+    const QString target = info.isSymLink() ? info.symLinkTarget() : path;
+    const QString canonical = canonicalBefore(target);
+    return canonical.isEmpty() ? target : canonical;
+}
+
 Document::Document(QObject *parent) : QObject(parent) {
     // Editors and Omarchy's scripts replace files rather than writing into
     // them, which drops the watch; the debounce collapses the burst and
@@ -282,6 +302,11 @@ void Document::attachDocument(QTextDocument *document) {
     m_document = document;
     m_highlighter = new Highlighter(m_document, m_theme);
     connect(m_document, &QTextDocument::modificationChanged, this, &Document::modifiedChanged);
+    // An empty untitled document has nothing to save, however it got empty.
+    connect(m_document, &QTextDocument::contentsChanged, this, [this] {
+        if (m_path.isEmpty() && m_document->isEmpty() && m_document->isModified())
+            m_document->setModified(false);
+    });
 }
 
 bool Document::openUrl(const QUrl &url) {
@@ -311,13 +336,6 @@ void Document::close() {
     setProblem(Problem::None);
     emit fileChanged();
     emit modifiedChanged();
-}
-
-// `from` as it was before the move, through any links in its folder.
-static QString canonicalBefore(const QString &from) {
-    const QFileInfo info(from);
-    const QString folder = QFileInfo(info.absolutePath()).canonicalFilePath();
-    return folder.isEmpty() ? QString() : QDir::cleanPath(folder + "/" + info.fileName());
 }
 
 void Document::relocate(const QString &from, const QString &to) {
@@ -434,7 +452,7 @@ bool Document::load(bool reload) {
             return refuse(Problem::DeletedOnDisk);
         // A new file, created on first save. A dangling link saves to where
         // it points.
-        const QString target = info.isSymLink() ? info.symLinkTarget() : m_path;
+        const QString target = currentTarget();
         if (!QFileInfo(QFileInfo(target).path()).isDir())
             return refuse(Problem::NotFound);
         m_target = target;
@@ -518,10 +536,7 @@ void Document::acknowledgeDisk() {
 
 // Where a save would go right now: the link's current target, or the path.
 QString Document::currentTarget() const {
-    const QFileInfo info(m_path);
-    if (info.exists())
-        return info.canonicalFilePath();
-    return info.isSymLink() ? info.symLinkTarget() : m_path;
+    return targetOf(m_path);
 }
 
 bool Document::save() {
@@ -609,9 +624,8 @@ bool Document::saveAsUrl(const QUrl &url) {
     if (!url.isLocalFile() || !m_document || (!m_editable && !m_locked))
         return false;
     const QString path = cleanPath(url.toLocalFile());
-    const QFileInfo info(path);
-    const QString target = info.exists() ? info.canonicalFilePath() : info.isSymLink() ? info.symLinkTarget() : path;
-    const bool inPlace = info.exists() && !unsafeForRename(target).isEmpty();
+    const QString target = targetOf(path);
+    const bool inPlace = QFileInfo::exists(path) && !unsafeForRename(target).isEmpty();
     if (!write(target, inPlace, shortenHome(path)))
         return false;
     m_path = path;

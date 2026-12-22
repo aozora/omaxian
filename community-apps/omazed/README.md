@@ -5,8 +5,8 @@ Omazed builds `~/.config/zed/themes/omazed.json` from the active palette
 (`~/.local/state/omarchy/current/theme/colors.toml`) and rebuilds it on every
 `omarchy-theme-set`.
 
-Port of [APS6/omazed](https://github.com/APS6/omazed) **2.3.0**
-(upstream commit `2a3cf40`, full SHA in `.omaxian-upstream-commit`). Upstream's
+Port of [APS6/omazed](https://github.com/APS6/omazed) **2.3.1**
+(upstream commit `92af225`, full SHA in `.omaxian-upstream-commit`). Upstream's
 own notes are in [`README.upstream.md`](README.upstream.md).
 
 Omazed is plain bash: nothing is compiled or downloaded. `omazed`,
@@ -19,7 +19,6 @@ are upstream's files with the patches below. `install.sh` is Omaxian's.
 | ----------------------------- | --------- |
 | `yay -S omazed` (or upstream `install.sh`), then `omazed setup` | `./install.sh`: same `~/.local/bin` layout, apt deps, then `omazed setup` |
 | Installed with Zed by Install → Editor (`omarchy-install-editor-zed`) | Not in the menu; install Zed yourself (below) |
-| `omarchy hyprland window transparency` = glassy → `blurred` Zed windows | `detect_window_appearance` always returns `opaque` (`omazed`) |
 | Font from `omarchy font current` | `omarchy-font-current` when present, else `fc-match monospace` (`omazed-font.sh`). Omaxian has no font switcher, so the `font-set` hook never fires |
 | `uninstall.sh` leaves `~/.config/omarchy/hooks/theme-set.d/omazed` | Also removes it, so theme switches stop calling a missing `omazed` |
 | Theme switches run `omarchy-hook theme-set` | Same: Omaxian's `omarchy-theme-set` runs `omarchy-hook` |

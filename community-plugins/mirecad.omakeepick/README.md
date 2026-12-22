@@ -6,7 +6,7 @@ auto-type username, Tab and password into the window you were in. A padlock in
 the bar shows whether the database is unlocked.
 
 Port of [mirecad/omakeepick](https://github.com/mirecad/omakeepick) (upstream
-commit `0620561`, version 0.1.10).
+commit `6b4e62a`, version 0.1.12).
 
 Plugin id: `mirecad.omakeepick` (unchanged). Optional — not installed by
 `./deploy.sh`. See [`../README.md`](../README.md) for the catalog install
@@ -144,7 +144,7 @@ on copy).
 ## Security
 
 Upstream 0.1.7–0.1.9 hardened the daemon (helper subprocess for KDF/file read,
-no unlock during suspend, lock ends copy/type, hand-over size cap); 0.1.10 limits the helper's memory and bounds search. This port
+no unlock during suspend, lock ends copy/type, hand-over size cap); 0.1.10 limits the helper's memory and bounds search; 0.1.11 lists the entries used since the unlock first in the empty search (kept in daemon memory only). 0.1.12 adds an aarch64 release binary, which this port does not use (it always builds from source). This port
 keeps that logic and only swaps the clipboard/typing tools for X11.
 
 0.1.10 stops the database file from deciding how much memory the helper takes:

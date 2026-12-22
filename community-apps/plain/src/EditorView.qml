@@ -59,6 +59,40 @@ Item {
         lastLine = editing.lineOf(area.positionAt(0, flick.contentY + flick.height))
     }
 
+    // On a resize, a caret that was in view stays in view, scrolled to as
+    // little as it takes, and a view scrolled away from it keeps its top
+    // line. By the time the Flickable reports a new size, the text has been
+    // laid out again and Qt has pulled the view to the caret, so the place is
+    // remembered as it changes, and only at the size it was last kept at.
+    property int topPosition: 0
+    property real topOffset: 0
+    property bool caretInWidth: true
+    property bool caretInHeight: true
+    property size placeSize
+
+    function rememberPlace() {
+        if (flick.width !== placeSize.width || flick.height !== placeSize.height)
+            return
+        const caret = area.cursorRectangle
+        topPosition = area.positionAt(0, flick.contentY)
+        topOffset = flick.contentY - area.positionToRectangle(topPosition).y
+        caretInWidth = caret.x >= flick.contentX && caret.x + caret.width <= flick.contentX + flick.width
+        caretInHeight = caret.y >= flick.contentY && caret.y + caret.height <= flick.contentY + flick.height
+    }
+
+    // Scrolls only when the place moved, so a resize doesn't stop a flick.
+    function keepPlace() {
+        const caret = area.cursorRectangle
+        if (caretInWidth && caret.x + caret.width > flick.contentX + flick.width)
+            flick.contentX = Math.min(flick.contentWidth - flick.width, caret.x + caret.width + area.rightPadding - flick.width)
+        if (caretInHeight && caret.y + caret.height > flick.contentY + flick.height)
+            flick.contentY = Math.min(flick.contentHeight - flick.height, caret.y + caret.height + area.bottomPadding - flick.height)
+        else if (!caretInHeight && area.positionAt(0, flick.contentY) !== topPosition)
+            flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, area.positionToRectangle(topPosition).y + topOffset))
+        placeSize = Qt.size(flick.width, flick.height)
+        rememberPlace()
+    }
+
     FontMetrics {
         id: metrics
         font: area.font
@@ -130,8 +164,16 @@ Item {
         // wrap was turned off and on again, so it never wrapped again.
         contentWidth: view.wrap ? width : area.implicitWidth
         contentHeight: area.implicitHeight
-        onContentYChanged: view.updateVisibleLines()
-        onHeightChanged: view.updateVisibleLines()
+        onContentYChanged: {
+            view.updateVisibleLines()
+            view.rememberPlace()
+        }
+        onContentXChanged: view.rememberPlace()
+        onWidthChanged: view.keepPlace()
+        onHeightChanged: {
+            view.updateVisibleLines()
+            view.keepPlace()
+        }
 
         // Shown whenever there's more to scroll to, not only while scrolling.
         ScrollBar.vertical: ThinScrollBar { ratio: flick.visibleArea.heightRatio }
@@ -168,6 +210,7 @@ Item {
                 color: win.tint(theme.foreground, 0.05)
                 visible: area.selectionStart === area.selectionEnd
             }
+            onCursorRectangleChanged: view.rememberPlace()
             onContentHeightChanged: view.updateVisibleLines()
             onWidthChanged: view.updateVisibleLines()
 
