@@ -20,6 +20,7 @@ PREFIX="${PREFIX:-$HOME/.local}"
 BIN_DIR="$PREFIX/bin"
 SHARE="$PREFIX/share/omarchy-meeting-recorder"
 APP_DIR="$PREFIX/share/applications"
+ICON_DIR="$PREFIX/share/icons/hicolor/scalable/apps"
 MIME_DIR="$PREFIX/share/mime/packages"
 I3_SNIPPET_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/i3/config.d"
 # gtk4-rs 0.11 / cairo-rs 0.22 need rustc ≥ 1.92; pin via rust-toolchain.toml
@@ -146,10 +147,12 @@ install_i3_rules() {
 
 install_files() {
   local binary="$1"
-  mkdir -p "$BIN_DIR" "$SHARE/plugin" "$APP_DIR" "$MIME_DIR"
+  mkdir -p "$BIN_DIR" "$SHARE/plugin" "$APP_DIR" "$ICON_DIR" "$MIME_DIR"
   install -Dm755 "$binary" "$BIN_DIR/omarchy-meeting-recorder"
   install -Dm644 "$ROOT/data/omarchy-meeting-recorder.desktop" \
     "$APP_DIR/omarchy-meeting-recorder.desktop"
+  install -Dm644 "$ROOT/data/omarchy-meeting-recorder.svg" \
+    "$ICON_DIR/omarchy-meeting-recorder.svg"
   install -Dm644 "$ROOT/data/omarchy-meeting-recorder.xml" \
     "$MIME_DIR/omarchy-meeting-recorder.xml"
   install -Dm644 "$ROOT/plugin/manifest.json" "$SHARE/plugin/manifest.json"
@@ -167,6 +170,9 @@ install_files() {
   fi
   if command -v update-desktop-database >/dev/null; then
     update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null; then
+    gtk-update-icon-cache -q -t -f "$PREFIX/share/icons/hicolor" >/dev/null 2>&1 || true
   fi
   if command -v xdg-mime >/dev/null; then
     xdg-mime default omarchy-meeting-recorder.desktop application/x-omarchy-meeting >/dev/null 2>&1 || true
@@ -209,6 +215,7 @@ cat <<EOF
 Installed:
   binary   $BIN_DIR/omarchy-meeting-recorder
   desktop  $APP_DIR/omarchy-meeting-recorder.desktop
+  icon     $ICON_DIR/omarchy-meeting-recorder.svg
   plugin   $SHARE/plugin/  (optional bar widget; offered on first launch)
 
 Open Meeting Recorder from the launcher, or:
