@@ -80,6 +80,14 @@ BarWidget {
     return h > 0 ? h + ":" + mm + ":" + ss : mm + ":" + ss
   }
 
+  // Host tooltip is AutoText; strip markup and cap before handoff.
+  function plain(value) {
+    return String(value || "")
+      .replace(/[<>&]/g, "")
+      .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "")
+      .slice(0, root.maxTitleLength)
+  }
+
   Process {
     id: watcher
     running: true
@@ -173,7 +181,7 @@ BarWidget {
     hoverEnabled: true
     cursorShape: Qt.PointingHandCursor
     onClicked: if (root.bar) root.bar.run("omarchy-meeting-recorder")
-    onEntered: if (root.bar) root.bar.showTooltip(root, root.title ? "Recording: " + root.title : "Recording a meeting")
+    onEntered: if (root.bar) root.bar.showTooltip(root, root.title ? "Recording: " + root.plain(root.title) : "Recording a meeting")
     onExited: if (root.bar) root.bar.hideTooltip(root)
   }
 }

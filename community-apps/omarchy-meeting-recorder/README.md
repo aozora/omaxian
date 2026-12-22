@@ -5,7 +5,7 @@ and computer audio as two tracks, transcribes locally with whisper.cpp, and
 optionally shows a live waveform on the bar.
 
 Port of [jankeesvw/omarchy-meeting-recorder](https://github.com/jankeesvw/omarchy-meeting-recorder)
-(upstream commit `29f1d8f`, `v1.9.0`; pinned in `.omaxian-upstream-commit`).
+(upstream commit `7376f76`, `v1.10.0`; pinned in `.omaxian-upstream-commit`).
 Full upstream docs: [`README.upstream.md`](README.upstream.md).
 
 This is a **standalone app**, not a Quickshell community plugin. It lives under
@@ -22,6 +22,7 @@ This is a **standalone app**, not a Quickshell community plugin. It lives under
 | Hyprland float window rules | i3 `for_window` snippet (`omaxian/i3-meeting-recorder.conf`) |
 | First-run bar offer via `omarchy` + `omarchy plugin enable` | `omarchy-shell` / `omarchy-plugin-enable`; plugin under `~/.local/share/…` or `/usr/share/…` |
 | Compact resize via `hyprctl` | Unchanged; already gated on `HYPRLAND_INSTANCE_SIGNATURE` (GTK resize on i3) |
+| Bar tooltip uses the meeting title as-is | Title is stripped of `<`, `>`, `&` and controls before `showTooltip` |
 
 Audio capture (`parec` / `pacat`), theme follow (`colors.toml`), chapters
 (`omarchy-default-agent`), webcam (v4l2), and IPC (`watch`) are unchanged and
@@ -63,6 +64,7 @@ That installs:
 | ---- | ---- |
 | `~/.local/bin/omarchy-meeting-recorder` | app |
 | `~/.local/share/applications/omarchy-meeting-recorder.desktop` | launcher |
+| `~/.local/share/icons/hicolor/scalable/apps/omarchy-meeting-recorder.svg` | app icon |
 | `~/.local/share/omarchy-meeting-recorder/plugin/` | optional bar widget |
 | `~/.config/i3/config.d/90_meeting-recorder.conf` | float rule (if missing) |
 
@@ -103,6 +105,7 @@ plugin.
 ```bash
 rm -f ~/.local/bin/omarchy-meeting-recorder
 rm -f ~/.local/share/applications/omarchy-meeting-recorder.desktop
+rm -f ~/.local/share/icons/hicolor/scalable/apps/omarchy-meeting-recorder.svg
 rm -f ~/.local/share/mime/packages/omarchy-meeting-recorder.xml
 rm -rf ~/.local/share/omarchy-meeting-recorder
 rm -f ~/.config/i3/config.d/90_meeting-recorder.conf
