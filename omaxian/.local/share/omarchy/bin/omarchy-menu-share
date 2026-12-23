@@ -22,7 +22,24 @@ if [[ $MODE == "clipboard" ]]; then
   fi
   FILE_ARRAY=("$TEMP_FILE")
 elif (( $# > 0 )); then
-  FILE_ARRAY=("$@")
+  FILE_ARRAY=()
+  for path in "$@"; do
+    if [[ ! -e $path ]]; then
+      message=$(omarchy-i18n share.pathMissing "$path" 2>/dev/null || true)
+      # The 4.6.1 catalog the port still vendors has no share.pathMissing key.
+      if [[ -z $message || $message == "share.pathMissing" ]]; then
+        message="Path does not exist: $path"
+      fi
+      echo "$message" >&2
+      omarchy-notification-send -g "" -u critical "$(omarchy-i18n share.couldNot)" "$message"
+      exit 1
+    fi
+    # Keep symlink names while making paths absolute for LocalSend.
+    if [[ $path != /* ]]; then
+      path=$PWD/$path
+    fi
+    FILE_ARRAY+=("$path")
+  done
 else
   if [[ $MODE == "folder" ]]; then
     select_args=(--title "Share folder" --directory)

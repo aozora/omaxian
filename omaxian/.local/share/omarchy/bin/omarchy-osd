@@ -1,25 +1,27 @@
 #!/bin/bash
 
 # omarchy:summary=Show the Omarchy on-screen display (X11 port shim).
-# omarchy:args=[-i <icon-name>] [-p <0-100>] [-m <message>]
+# omarchy:args=[-i <icon-name>] [-p <0-100>] [-m <message>] [--audio-sink <name>]
 #
 # Upstream omarchy-osd drives the Hyprland-era OSD. Here it forwards to the
 # Quickshell plugins/osd IPC with the same payload shape i3_volume /
 # i3_brightness use ({icon,value,message}); `icon` is a name the OSD maps
 # (volume / volume-{low,medium,high,muted} / microphone / microphone-muted).
+# --audio-sink names the sink whose active port picks the headphone glyph.
 
-icon="" value="" message=""
+icon="" value="" message="" audio_sink=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -i | --icon)    icon="${2:-}"; shift 2 ;;
     -p | --percent) value="${2:-}"; shift 2 ;;
     -m | --message) message="${2:-}"; shift 2 ;;
+    --audio-sink)   audio_sink="${2:-}"; shift 2 ;;
     *) shift ;;
   esac
 done
 
-payload=$(jq -cn --arg i "$icon" --arg v "$value" --arg m "$message" \
-  '{icon:$i, value:$v, message:$m}')
+payload=$(jq -cn --arg i "$icon" --arg v "$value" --arg m "$message" --arg s "$audio_sink" \
+  '{icon:$i, value:$v, message:$m, audioSink:$s}')
 
 if command -v omarchy-shell >/dev/null 2>&1 &&
    omarchy-shell osd show "$payload" >/dev/null 2>&1; then

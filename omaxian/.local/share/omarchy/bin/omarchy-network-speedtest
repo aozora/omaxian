@@ -28,6 +28,29 @@ format_mbps() {
   }'
 }
 
+# Opening the network panel triggers a scan that can run for several seconds.
+# Abort any in-flight scan on active Wi-Fi interfaces before measuring. A
+# user-level `iw` abort may fail without extra privileges; the test continues.
+abort_wifi_scans() {
+  local net_path iw_bin wireless iface
+
+  net_path=${OMARCHY_NET_PATH:-/sys/class/net}
+  iw_bin=${OMARCHY_IW_BINARY:-/usr/bin/iw}
+
+  [[ -x $iw_bin ]] || return 0
+  shopt -s nullglob
+  for wireless in "$net_path"/*/wireless; do
+    iface=${wireless%/wireless}
+    iface=${iface##*/}
+    [[ -r $net_path/$iface/operstate && $(<"$net_path/$iface/operstate") == up ]] || continue
+    [[ $iface =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$ ]] || continue
+    "$iw_bin" dev "$iface" scan abort >/dev/null 2>&1 || true
+  done
+  shopt -u nullglob
+}
+
+abort_wifi_scans
+
 iface=$(ip route get "$probe" 2>/dev/null | awk '{ for (i = 1; i <= NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
 
 if [[ -z $iface || ! -r /sys/class/net/$iface/statistics/rx_bytes || ! -r /sys/class/net/$iface/statistics/tx_bytes ]]; then

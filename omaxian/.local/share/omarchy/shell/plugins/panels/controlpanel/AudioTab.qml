@@ -143,10 +143,9 @@ Item {
   }
 
   function outputIcon(volume) {
-    if (!sink || !sink.audio) return "󰝟"
-    if (Model.isHeadphones(sink)) return "󰋋"
-    if (outputMuted) return "󰝟"
+    if (!sink || !sink.audio || outputMuted) return "󰝟"
     var v = volume === undefined ? outputVolume : volume
+    if (v > 0 && Model.isHeadphones(sink, PulseAudio.portFor(sink))) return "󰋋"
     if (v >= 0.67) return "󰕾"
     if (v >= 0.34) return "󰖀"
     if (v > 0) return "󰕿"
@@ -542,7 +541,7 @@ Item {
 
       Text {
         textFormat: Text.PlainText
-        text: Model.sinkGlyph(sinkRow.node)
+        text: Model.sinkGlyph(sinkRow.node, PulseAudio.portFor(sinkRow.node))
         color: sinkRow.bar ? sinkRow.bar.foreground : Commons.Color.foreground
         font.family: sinkRow.bar ? sinkRow.bar.fontFamily : Style.font.family
         font.pixelSize: Style.font.title
@@ -553,7 +552,7 @@ Item {
 
       Text {
         textFormat: Text.PlainText
-        text: Model.nodeLabel(sinkRow.node, Commons.I18n.t)
+        text: Model.sinkLabel(sinkRow.node, PulseAudio.portFor(sinkRow.node), Commons.I18n.t)
         color: sinkRow.bar ? sinkRow.bar.foreground : Commons.Color.foreground
         font.family: sinkRow.bar ? sinkRow.bar.fontFamily : Style.font.family
         font.pixelSize: Style.font.body
