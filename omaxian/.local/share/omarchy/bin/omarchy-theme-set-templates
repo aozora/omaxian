@@ -82,9 +82,9 @@ resolve_theme_ref() {
   local ref="$1"
   local fallback="${2:-}"
 
-  if [[ -n ${THEME_COLORS[$ref]+_} ]]; then
+  if [[ -n $ref && -n ${THEME_COLORS[$ref]:-} ]]; then
     printf "%s" "${THEME_COLORS[$ref]}"
-  elif [[ -n $fallback && -n ${THEME_COLORS[$fallback]+_} ]]; then
+  elif [[ -n $fallback && -n ${THEME_COLORS[$fallback]:-} ]]; then
     printf "%s" "${THEME_COLORS[$fallback]}"
   elif [[ -n $fallback ]]; then
     printf "%s" "$fallback"
@@ -97,7 +97,7 @@ resolve_gradient_color() {
   local color
 
   color=$(trim "$1")
-  if [[ -n ${THEME_COLORS[$color]+_} ]]; then
+  if [[ -n $color && -n ${THEME_COLORS[$color]:-} ]]; then
     color="${THEME_COLORS[$color]}"
   fi
 

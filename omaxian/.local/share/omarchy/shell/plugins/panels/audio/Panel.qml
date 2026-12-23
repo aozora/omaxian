@@ -470,10 +470,9 @@ Panel {
     // X11 delta: upstream's Waybar/FontAwesome speaker set (U+F026-F028,
     // U+EEE8) renders tiny or as tofu in this JetBrainsMono Nerd Font build.
     // Use the Material Design volume glyphs, as local.volume did.
-    if (!sink || !sink.audio) return "󰝟"
-    if (isHeadphones(sink)) return "󰋋"
-    if (outputMuted) return "󰝟"
+    if (!sink || !sink.audio || outputMuted) return "󰝟"
     var v = volume === undefined ? outputVolume : volume
+    if (v > 0 && Model.isHeadphones(sink, PulseAudio.portFor(sink))) return "󰋋"
     if (v >= 0.67) return "󰕾"
     if (v >= 0.34) return "󰖀"
     if (v > 0) return "󰕿"
@@ -566,11 +565,15 @@ Panel {
   }
 
   function isHeadphones(node) {
-    return Model.isHeadphones(node)
+    return Model.isHeadphones(node, PulseAudio.portFor(node))
+  }
+
+  function sinkLabel(node) {
+    return Model.sinkLabel(node, PulseAudio.portFor(node), Commons.I18n.t)
   }
 
   function sinkGlyph(node) {
-    return Model.sinkGlyph(node)
+    return Model.sinkGlyph(node, PulseAudio.portFor(node))
   }
 
   function sourceGlyph(node) {
@@ -1084,7 +1087,7 @@ Panel {
 
       Text {
         textFormat: Text.PlainText
-        text: root.nodeLabel(sinkRow.node)
+        text: root.sinkLabel(sinkRow.node)
         color: root.bar.foreground
         font.family: root.bar.fontFamily
         font.pixelSize: Style.font.body

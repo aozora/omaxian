@@ -24,6 +24,16 @@ status_json() {
     '{enabled:$enabled, temperature:(($temp | tonumber?) // null)}'
 }
 
+if (( $# == 1 )) && [[ $1 == "-h" || $1 == "--help" ]]; then
+  echo "Usage: omarchy-toggle-nightlight [--status]"
+  exit 0
+fi
+
+if (( $# > 1 )) || { (( $# > 0 )) && [[ ${1:-} != "--status" ]]; }; then
+  echo "Usage: omarchy-toggle-nightlight [--status]" >&2
+  exit 1
+fi
+
 if [[ ${1:-} == "--status" ]]; then
   status_json
   exit 0

@@ -264,12 +264,18 @@ Item {
                 elide: Text.ElideRight
               }
 
-              MouseArea {
-                anchors.fill: parent
-                hoverEnabled: true
+              HoverHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 cursorShape: Qt.PointingHandCursor
-                onContainsMouseChanged: if (containsMouse) root.selectedIndex = cell.index
-                onClicked: root.launch(cell.index)
+                onHoveredChanged: if (hovered) root.selectedIndex = cell.index
+              }
+
+              // Touch and pen drags belong to the scrolling grid; a tap still launches.
+              TapHandler {
+                onTapped: {
+                  root.selectedIndex = cell.index
+                  root.launch(cell.index)
+                }
               }
             }
           }

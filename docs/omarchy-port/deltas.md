@@ -409,6 +409,21 @@ unless replaced here.
 | `default/omarchy/omarchy-menu.jsonc` | `update.omarchy` marked `important` | no `update.omarchy` entry | `local` | **keep** | |
 | `bin/omarchy-theme-set` | `jq` stderr silenced | no `hyprctl` path | `local` | **keep** | |
 
+## 4.6.2 ports (pin unchanged)
+
+Selective ports from Omarchy v4.6.2. `OMARCHY_UPSTREAM_REF` stays `v4.6.1`. These rows record the adaptations that must stay if a later bump remirrors the files.
+
+| File | Upstream | Omaxian | Transform | Status | Notes |
+|---|---|---|---|---|---|
+| `Commons/PulseAudio.qml` | pactl sink ports; default sink from `Quickshell.Services.Pipewire` | pactl for ports and `pactl get-default-sink`; also refreshes on `on server` events. `UntypedInput.qml` kept | `pactl` | **keep** | PipeWire QML module is a type-only stub. Uses `pactl -f json`, matching `Services/Audio.qml`. |
+| `plugins/panels/elsewhen/{Panel.qml,Model.js,CityRow.qml}` | keyed row reorder | merged; `omarchy-timezone-*` kept | `local` | **keep** | |
+| `plugins/panels/network/Panel.qml` | `portal_iface` from `omarchy-network-status` | merged; captive-portal helper still unshipped | `T1` | **keep** | Detection only. The panel button still calls the missing helper. |
+| `plugins/app-grid/AppGrid.qml` | no upstream file (upstream changed `plugins/dock/AppGrid.qml`) | `HoverHandler` + `TapHandler` so touch and pen can flick the grid | `local` | **keep** | Do not copy the dock file. |
+| `plugins/osd/{Osd.qml,OsdModel.js}` | headphone glyph via PulseAudio; invalid payload is an error | same, Material volume glyphs kept | `pactl` | **keep** | |
+| `bin/omarchy-osd` | `--audio-sink` | X11 shim accepts `--audio-sink` and puts `audioSink` in the payload | `local` | **keep** | |
+| `bin/omarchy-network-speedtest` | `sudo -n iw … scan abort` | user-level `iw` abort; the test continues if abort fails | `local` | **keep** | No sudoers drop-in. |
+| `bin/omarchy-menu-share` | `share.pathMissing` i18n | English fallback while the vendored catalog is still 4.6.1; `xclip` and `setsid` kept | `xclip` | **keep** | |
+
 ## Not ported (absent from omaxian by decision — not a divergence to track)
 
 `plugins/{lock,background,clipboard,notifications,image-picker,dev-gallery}`,
