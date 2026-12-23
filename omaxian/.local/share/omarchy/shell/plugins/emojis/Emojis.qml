@@ -301,7 +301,11 @@ Item {
               Text {
                 textFormat: Text.PlainText
                 text: parent.modelData.e
-                font.family: root.fontFamily
+                // Ask for the color font by name: the menu font's fallback
+                // can pick monochrome DejaVu glyphs instead.
+                font.family: "Noto Color Emoji"
+                // Theme ink for anything that still renders monochrome.
+                color: parent.hasCursor ? root.selectedText : root.foreground
                 font.pixelSize: Style.font.display
                 anchors.centerIn: parent
                 horizontalAlignment: Text.AlignHCenter
