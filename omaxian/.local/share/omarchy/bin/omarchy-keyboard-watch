@@ -1,0 +1,35 @@
+#!/bin/bash
+
+# omarchy:summary=Re-apply XKB layouts whenever a keyboard is connected
+# omarchy:group=system
+
+# X gives a newly added keyboard the system XKB map, which drops the layouts and
+# group toggle set from keyboard.json. inputplug reports each XInput hierarchy
+# change by running this same file with: event-type id device-type name.
+
+set -euo pipefail
+
+self=$(readlink -f "${BASH_SOURCE[0]}")
+
+if (( $# == 0 )); then
+  # Optional dependency: installs that predate it keep the login-time apply.
+  omarchy-cmd-present inputplug || exit 0
+
+  # One watcher per X display: the daemon inherits this lock and holds it until
+  # it exits with the server.
+  exec 8>"${XDG_RUNTIME_DIR:-/tmp}/omaxian-inputplug-${DISPLAY}.lock"
+  flock -n 8 || exit 0
+  exec inputplug -c "$self"
+fi
+
+[[ $1 == "XIDeviceEnabled" && ${3:-} == "XISlaveKeyboard" ]] || exit 0
+
+# One keyboard shows up as several devices at once. The first event waits for
+# them to settle; the rest find the lock taken and leave it to that apply.
+(
+  exec 9>"${XDG_RUNTIME_DIR:-/tmp}/omaxian-keyboard-watch-${DISPLAY}.lock"
+  flock -n 9 || exit 0
+  sleep 1
+  exec 9>&-
+  omarchy-keyboard-apply
+) &

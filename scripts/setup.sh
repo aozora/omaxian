@@ -143,6 +143,8 @@ RECOMMENDED=(
 	i3lock-fancy xsecurelock mpv xbacklight light
 	# bar keyboard-layout click-to-cycle (falls back to xdotool / setxkbmap)
 	xkb-switch
+	# re-applies keyboard layouts after hotplug (omarchy-keyboard-watch)
+	inputplug
 	# themed system fetch (omarchy-theme-set → ~/.config/fastfetch/config.jsonc)
 	fastfetch
 	# honours ~/.config/xdg-terminals.list from Setup → Defaults → Terminal

@@ -126,7 +126,9 @@ chosen in the Debian/Devuan installer). Example after an Italian install:
 
 Add / remove / reorder layout rows, pick a toggle shortcut (Alt+Shift by
 default so Super+Space stays free for the menu), and **Apply now**.
-`omarchy-keyboard-apply` runs at login from `i3_autostart`. If the file is
+`omarchy-keyboard-apply` runs at login from `i3_autostart`, and
+`omarchy-keyboard-watch` (needs `inputplug`) runs it again whenever a keyboard
+is connected, because X gives new devices the system layout. If the file is
 missing, it reads `/etc/default/keyboard` the same way (last resort: `us`).
 
 ### Lock screen

@@ -72,7 +72,10 @@ if command -v spice-vdagent >/dev/null 2>&1 && ! pgrep -x spice-vdagent >/dev/nu
 fi
 
 # Keyboard layout from ~/.config/omarchy/keyboard.json (Settings → Keyboard).
-# Synchronous so the map is in place before the bar starts.
+# Synchronous so the map is in place before the bar starts. The watcher starts
+# first so a keyboard added during login (ydotoold) is not missed; it re-applies
+# the layouts after every hotplug.
+omarchy-keyboard-watch
 timeout 10 omarchy-keyboard-apply
 
 # Notification daemon FIRST — so dunst owns org.freedesktop.Notifications
