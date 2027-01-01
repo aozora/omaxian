@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import contextlib
 import importlib.util
 import json
 import subprocess
@@ -251,6 +252,28 @@ class SwitchTests(unittest.TestCase):
             [("Microphone Capture DRC switch", True), ("Dmic0 Noise Suppression Switch", False)],
         )
 
+    def test_automatic_gain_and_compression_names_are_detected(self):
+        for name in ("Mic Automatic Gain Control Switch", "Capture Compressor Switch",
+                     "DMIC Noise Reduction Switch"):
+            self.assertRegex(name, speaker_calibrate.MIC_PROCESSING_PATTERN)
+        self.assertNotRegex("Noise Generator Switch", speaker_calibrate.MIC_PROCESSING_PATTERN)
+
+    def test_good_peak_cannot_hide_a_compressed_microphone(self):
+        for verdict in ("compressed", "expanded"):
+            with self.assertRaisesRegex(ValueError, verdict):
+                speaker_calibrate.check_probe_quality({
+                    "attempts": [{"peak_dbfs": -6}], "status": "converged",
+                    "linearity": {"verdict": verdict},
+                })
+
+    def test_a_processing_switch_that_refuses_bypass_stops_the_sweep(self):
+        original = speaker_calibrate.set_mixer_switch
+        with mock.patch.object(speaker_calibrate, "set_mixer_switch",
+                              side_effect=lambda c, n, v: v != "off" and original(c, n, v)):
+            with self.assertRaisesRegex(ValueError, "processing is still active"):
+                with speaker_calibrate.microphone_processing_bypassed("alsa_input.pci-dmic"):
+                    self.fail("must not start the sweep")
+
     def test_a_microphone_without_a_card_has_none(self):
         self.assertEqual(speaker_calibrate.microphone_processing_switches("alsa_input.usb-mic"), [])
         self.assertEqual(speaker_calibrate.microphone_processing_switches("gone"), [])
@@ -270,6 +293,31 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(self.mixer.state["Speaker Playback DRC switch"], "on")
         self.assertFalse(speaker_calibrate.MIC_PROCESSING_STATE.exists())
 
+    def test_a_switch_the_record_could_not_put_back_is_not_turned_off(self):
+        # Seventeen values: one more than the record gives back.
+        self.mixer.state["Microphone Capture DRC switch"] = ",".join(["on"] * 17)
+        with self.assertRaisesRegex(ValueError, "still active"):
+            with speaker_calibrate.microphone_processing_bypassed("alsa_input.pci-dmic"):
+                self.fail("measured with a switch that could not be put back")
+        self.assertEqual(self.mixer.writes, [])
+        self.assertFalse(speaker_calibrate.MIC_PROCESSING_STATE.exists())
+
+    def test_a_record_too_large_to_read_back_is_not_written(self):
+        with mock.patch.object(speaker_calibrate, "MIC_PROCESSING_RECORD_BYTES", 64):
+            with self.assertRaisesRegex(ValueError, "still active"):
+                with speaker_calibrate.microphone_processing_bypassed("alsa_input.pci-dmic"):
+                    self.fail("measured with switches that could not be put back")
+        self.assertEqual(self.mixer.writes, [])
+        self.assertFalse(speaker_calibrate.MIC_PROCESSING_STATE.exists())
+
+    def test_what_is_turned_off_is_what_the_record_gives_back(self):
+        with speaker_calibrate.microphone_processing_bypassed("alsa_input.pci-dmic"):
+            record = json.loads(speaker_calibrate.MIC_PROCESSING_STATE.read_text())
+            self.assertLessEqual(speaker_calibrate.MIC_PROCESSING_STATE.stat().st_size,
+                                 speaker_calibrate.MIC_PROCESSING_RECORD_BYTES)
+            for item in record["switches"]:
+                self.assertTrue(speaker_calibrate.restorable_switch(item["card"], item["name"], item["values"]))
+
     def test_a_failing_measurement_still_puts_it_back(self):
         with self.assertRaises(RuntimeError):
             with speaker_calibrate.microphone_processing_bypassed("alsa_input.pci-dmic"):
@@ -286,6 +334,21 @@ class SwitchTests(unittest.TestCase):
                          ["Microphone Capture DRC switch"])
         self.assertEqual(self.mixer.state["Microphone Capture DRC switch"], "on")
 
+    def test_recovery_waits_for_the_original_mic_and_uses_its_current_card(self):
+        state = speaker_calibrate.MIC_PROCESSING_STATE
+        state.write_text(json.dumps({
+            "pid": 2 ** 22 + 12345, "microphone": "alsa_input.pci-dmic",
+            "switches": [{"card": "9", "name": "Microphone Capture DRC switch", "values": "on"}],
+        }))
+        with mock.patch.object(speaker_calibrate, "pactl_json", return_value=[]):
+            self.assertEqual(speaker_calibrate.restore_microphone_processing(), [])
+            self.assertTrue(state.exists())
+            self.assertEqual(self.mixer.writes, [])
+        with mock.patch.object(speaker_calibrate, "set_mixer_switch", return_value=True) as switch:
+            speaker_calibrate.restore_microphone_processing()
+            switch.assert_called_once_with("1", "Microphone Capture DRC switch", "on")
+            self.assertFalse(state.exists())
+
     def test_a_record_of_a_run_still_alive_is_left_to_it(self):
         speaker_calibrate.MIC_PROCESSING_STATE.write_text(json.dumps({
             "pid": speaker_calibrate.os.getpid(),
@@ -294,6 +357,63 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(speaker_calibrate.restore_microphone_processing(), [])
         self.assertEqual(self.mixer.writes, [])
 
+    def killed_run(self, *switches):
+        speaker_calibrate.MIC_PROCESSING_STATE.write_text(json.dumps({"pid": 2 ** 22 + 12345, "switches": [
+            dict({"card": "1", "name": "Microphone Capture DRC switch", "values": "on"}, **switch)
+            for switch in switches]}))
+
+    def test_a_record_cannot_name_a_control_the_mixer_would_not_list(self):
+        # Inside the identifier amixer is given, a quote ends the name and the
+        # rest is read as more fields: the number of any other control.
+        for name in ("agc',numid=7,name='x switch", "Microphone Capture DRC switch\nnumid=7",
+                     "Microphone Capture DRC " + "x" * 60 + " switch", ""):
+            with self.subTest(name[:30]):
+                self.killed_run({"name": name})
+                with mock.patch.object(speaker_calibrate, "set_mixer_switch", return_value=True) as switch:
+                    self.assertEqual(speaker_calibrate.restore_microphone_processing(), [])
+                switch.assert_not_called()
+                self.assertEqual(self.mixer.writes, [])
+
+    def test_a_record_cannot_name_a_card_or_values_of_another_shape(self):
+        for wrong in ({"card": "1 -D hw:2"}, {"card": "²"}, {"card": "1234"}, {"card": None},
+                      {"values": "on,on " + "x"}, {"values": ",".join(["on"] * 17)}, {"values": "50%"}):
+            with self.subTest(**wrong):
+                self.killed_run(wrong)
+                self.assertEqual(speaker_calibrate.restore_microphone_processing(), [])
+                self.assertEqual(self.mixer.writes, [])
+
+    def test_a_card_written_as_a_number_reaches_the_mixer_as_text(self):
+        # A command is given text only; a number among its words ends it.
+        self.killed_run({"card": 1})
+        with mock.patch.object(speaker_calibrate, "set_mixer_switch", return_value=True) as switch:
+            self.assertEqual(speaker_calibrate.restore_microphone_processing(), ["Microphone Capture DRC switch"])
+        switch.assert_called_once_with("1", "Microphone Capture DRC switch", "on")
+
+    def test_a_record_larger_than_any_this_helper_writes_is_not_read(self):
+        many = [{"name": f"Microphone Capture DRC {index} switch"} for index in range(400)]
+        self.killed_run(*many)
+        self.assertGreater(speaker_calibrate.MIC_PROCESSING_STATE.stat().st_size,
+                           speaker_calibrate.MIC_PROCESSING_RECORD_BYTES)
+        self.assertEqual(speaker_calibrate.restore_microphone_processing(), [])
+        self.assertEqual(self.mixer.writes, [])
+        # What this helper does write fits many times over.
+        self.killed_run(*many[:20])
+        self.assertLess(speaker_calibrate.MIC_PROCESSING_STATE.stat().st_size,
+                        speaker_calibrate.MIC_PROCESSING_RECORD_BYTES // 4)
+
+    def test_a_record_without_a_real_process_number_is_not_a_run_still_alive(self):
+        # Zero and the negative ones name groups, and the first process is
+        # always there: such a record would never be put right.
+        for pid in (-1, 0, 1, True, "1", 1.0, None, 2 ** 80):
+            with self.subTest(pid=pid):
+                self.assertFalse(speaker_calibrate.process_is_alive(pid))
+        self.assertTrue(speaker_calibrate.process_is_alive(speaker_calibrate.os.getpid()))
+        self.mixer.state["Microphone Capture DRC switch"] = "off"
+        speaker_calibrate.MIC_PROCESSING_STATE.write_text(json.dumps({
+            "pid": -1, "switches": [{"card": "1", "name": "Microphone Capture DRC switch", "values": "on"}]}))
+        self.assertEqual(speaker_calibrate.restore_microphone_processing(), ["Microphone Capture DRC switch"])
+
+    @mock.patch.object(speaker_calibrate, "speakers_at_base", new=lambda sinks: contextlib.nullcontext())
     def test_every_measurement_runs_with_the_processing_off_and_says_so(self):
         seen = {}
 
@@ -314,6 +434,7 @@ class SwitchTests(unittest.TestCase):
         self.assertIn("'Microphone Capture DRC switch'", measurement["quality"]["guidance"][-1])
         self.assertEqual(measurement["quality"]["guidance"][0], "Keep still.")
 
+    @mock.patch.object(speaker_calibrate, "speakers_at_base", new=lambda sinks: contextlib.nullcontext())
     def test_a_measurement_that_fails_still_puts_the_processing_back(self):
         with mock.patch.object(speaker_calibrate, "measure_through_sweeps",
                                side_effect=ValueError("Background sound is too loud.")):
@@ -322,6 +443,7 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(self.mixer.state["Microphone Capture DRC switch"], "on")
         self.assertFalse(speaker_calibrate.MIC_PROCESSING_STATE.exists())
 
+    @mock.patch.object(speaker_calibrate, "speakers_at_base", new=lambda sinks: contextlib.nullcontext())
     def test_only_the_measuring_microphone_s_card_is_touched(self):
         # Pull request #13 scanned every card; a USB interface's own
         # compressor is none of a laptop measurement's business.

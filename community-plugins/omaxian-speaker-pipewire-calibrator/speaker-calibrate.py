@@ -17,6 +17,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -38,20 +39,32 @@ from calibration_io import (  # noqa: E402
     write_atomic,
 )
 
+
+def parse_json(text):
+    """``json.loads``, with nesting too deep to read reported like any other damage.
+
+    Python gives up on such a document with a RecursionError, which no reader
+    of a state file expects: it would end every command, the status included.
+    """
+    try:
+        return json.loads(text)
+    except RecursionError as error:
+        raise ValueError("JSON nested too deeply to read") from error
+
 # The measurement and fitting code pulls in NumPy and SciPy, a fifth of a
 # second every time the process starts.  Reading the status, listing devices
 # and flipping any switch need none of it, and those are the calls the panel
 # makes constantly, so the import waits until something actually measures.
 DSP_NAMES = (
-    "LEVEL_SEARCH_ABORT_STATUSES", "SweepSpec", "analyse_capture",
+    "LEVEL_SEARCH_ABORT_STATUSES", "LevelSearchPolicy", "SweepSpec", "analyse_capture",
     "analyse_level_probe", "build_measurement_signal",
-    "combine_microphone_measurements", "level_after_clipping", "level_linearity",
+    "combine_microphone_measurements", "combine_position_measurements", "level_after_clipping", "level_linearity",
     "level_search_advice", "linearity_probe_level", "parse_mic_calibration",
     "read_pcm16_wave_channels",
     "search_measurement_level", "write_pcm16_wave",
 )
 OPTIMIZER_NAMES = (
-    "apply_refinement", "optimize_peq", "refinement_residual", "verification_report",
+    "compare_checks", "apply_refinement", "forecast_refinement", "optimize_peq", "refinement_residual", "verification_report",
 )
 
 
@@ -61,11 +74,12 @@ OPTIMIZER_NAMES = (
 # the panel can offer to install them instead of letting a press of Calibrate
 # end in a stack trace.
 MEASUREMENT_PACKAGES = ("python3-numpy", "python3-scipy")
-# The filter chain ends in an LV2 limiter.  Omarchy pacstraps this package from
-# its own list, so it is normally present; the check is here so that removing
-# it by hand gives a button rather than a dead end.
+# The filter chain needs the LV2 limiter even when playing a saved calibration.
 LIMITER_PACKAGE = "lsp-plugins-lv2"
 LIMITER_PROBE = Path("/usr/lib/lv2/lsp-plugins.lv2/limiter_stereo.ttl")
+
+
+RTKIT_PROBE = Path("/usr/libexec/rtkit-daemon")
 
 
 def measurement_support():
@@ -78,11 +92,14 @@ def measurement_support():
             missing.append(package)
     if not LIMITER_PROBE.exists():
         missing.append(LIMITER_PACKAGE)
+    # Optional on hosts with another provider of realtime scheduling.
+    recommended = [] if RTKIT_PROBE.exists() else ["rtkit"]
     return {
+        "recommended": recommended,
         "available": not missing,
         "missing": missing,
         "packages": list(MEASUREMENT_PACKAGES) + [LIMITER_PACKAGE],
-        "command": "sudo apt install -y " + " ".join(missing or
+        "command": "sudo apt install -y " + " ".join(missing + recommended or
                                                  list(MEASUREMENT_PACKAGES)),
     }
 
@@ -90,12 +107,13 @@ def measurement_support():
 def install_measurement_support():
     """Install what measuring needs, in a terminal the user can watch."""
     support = measurement_support()
-    if support["available"]:
+    if support["available"] and not support.get("recommended"):
         return {**support, "started": False,
                 "message": "Measurement support is already installed."}
     started = run(
         ["omarchy-launch-floating-terminal-with-presentation", support["command"]],
-        check=False,
+        # The launcher may stay for as long as the person takes in the terminal.
+        check=False, timeout=None,
     ).returncode == 0
     if not started:
         raise SystemExit(
@@ -104,9 +122,7 @@ def install_measurement_support():
         )
     return {
         **support, "started": True,
-        "message": ("Installing " + " and ".join(support["missing"])
-                    + " with apt in a terminal window. "
-                    "When it finishes, press Calibrate."),
+        "message": "Finish setup in the terminal. The panel will check for the packages automatically.",
     }
 
 
@@ -181,9 +197,22 @@ PROPOSAL = DATA / "proposed-profile.json"
 LIBRARY = DATA / "library"
 LIBRARY_INDEX = LIBRARY / "index.json"
 LIBRARY_ID = re.compile(r"[0-9a-f]{12}")
-# The calibrations of one's own kept by recency; pinned ones and ones loaded
-# from the registry come on top of these.
+# The calibrations of one's own kept by recency; pinned ones come on top of
+# these, and ones loaded from the registry are counted apart.
 LIBRARY_KEEP = 10
+# Calibrations loaded from the registry are kept by recency as well, and
+# pinning stops at a number, so the list, which rides in every status reply,
+# stays small whatever is done with it.
+LIBRARY_SHARED_KEEP = 20
+LIBRARY_PINNED_MAX = 20
+# The status reports no more rows than this, the playing and pinned ones
+# first.  The limits above keep a list below it; an older one that grew past
+# it, before they existed, is cut back by the next prune, not by reading it.
+LIBRARY_ROWS_LIMIT = 64
+# Reading the index, or rebuilding it from its directory, looks at no more
+# rows or names than this: a bound for a pathological directory, far above
+# any list the limits above allow.
+LIBRARY_SCAN_LIMIT = 4096
 LIBRARY_SOURCES = ("measured", "imported", "shared")
 # What a profile carries about its place in the list, never shared.
 LIBRARY_KEYS = ("library_id", "library_played_at")
@@ -290,7 +319,7 @@ context.modules = [
 
 def plugin_version():
     try:
-        manifest = json.loads(
+        manifest = parse_json(
             # Root owns this when the plugin is installed system-wide, and it
             # sits next to this file either way.
             read_text_bounded(Path(__file__).resolve().parent / "manifest.json",
@@ -300,14 +329,33 @@ def plugin_version():
         return "unknown"
 
 
-def run(args, *, check=True, capture=False):
-    return subprocess.run(args, check=check, text=True,
-                          capture_output=capture)
+# How long a command to the sound server, systemd or the mixer may take.  Each
+# answers within a few hundredths of a second.  One that hangs would keep the
+# plugin's lock with it, and every change in the panel would then fail until
+# the shell was restarted.
+COMMAND_SECONDS = 20.0
+TIMED_OUT = 124
+
+
+def run(args, *, check=True, capture=False, timeout=COMMAND_SECONDS):
+    """Run a command, and take one that does not end in time for one that failed.
+
+    A hang is reported the way a failure is, which every caller already deals
+    with: a non-zero exit code, or CalledProcessError where the check was
+    asked for.  ``timeout=None`` waits without end, for what waits for a person.
+    """
+    try:
+        return subprocess.run(args, check=check, text=True,
+                              capture_output=capture, timeout=timeout)
+    except subprocess.TimeoutExpired as late:
+        if check:
+            raise subprocess.CalledProcessError(TIMED_OUT, args, late.stdout, late.stderr) from late
+        return subprocess.CompletedProcess(args, TIMED_OUT, "", "")
 
 
 def pactl_json(kind):
     proc = run(["pactl", "-f", "json", "list", kind], capture=True)
-    return json.loads(proc.stdout)
+    return parse_json(proc.stdout)
 
 
 def audio_server_name():
@@ -338,8 +386,8 @@ def ensure_running():
         return {"running": False, "message": "No installed calibration."}
     if not service_active():
         restart_tuning()
-    if profile.get("loudness_compensation") == "on":
-        start_loudness_tracker()
+    # Also without loudness compensation: it keeps the calibrated output out of the way.
+    start_loudness_tracker()
     move_apps(VIRTUAL_SINK)
     return {"running": True, "sink": VIRTUAL_SINK}
 
@@ -437,8 +485,137 @@ def stop_loudness_tracker():
     _stop_pidfile(LOUDNESS_PID, "loudness-tracker.py")
 
 
+def idle_loudness_tracker():
+    """Stop following the loudness, but keep the service that does it running.
+
+    It reads from the profile that there is no contour to follow any more, and
+    it still keeps the calibrated output itself out of the way, whatever the
+    profile asks for: at 100% and unmuted (settle_filter_volume), and not the
+    default output while headphones play (step_aside).
+    """
+    start_loudness_tracker()
+
+
 def forget_loudness_tracker():
+    """Stop the tracker and unregister it, for when the plugin is switched off."""
     stop_loudness_tracker()
+    # Nobody is left to take the sound back from the headphones, and a note
+    # found later would take it from wherever the user has put it by then.
+    forget_stepped_aside()
+
+
+# Every Python file of the plugin: what the tracker runs.
+PLUGIN_CODE = ("loudness-tracker.py", "speaker-calibrate.py", "calibration_dsp.py", "calibration_io.py",
+               "calibration_levels.py", "calibration_optimizer.py", "calibration_share.py")
+
+
+def tracker_state():
+    """Whether the tracker runs, and when it started: seconds since 1970, or None.
+
+    The pidfile is written as the tracker is started, so its age is the tracker's.
+    """
+    if not loudness_running():
+        return False, None
+    try:
+        return True, int(LOUDNESS_PID.stat().st_mtime)
+    except OSError:
+        return True, None
+
+
+def plugin_code_changed_at():
+    """When the newest of the plugin's Python files was written, or None."""
+    folder = Path(__file__).resolve().parent
+    times = []
+    for name in PLUGIN_CODE:
+        with contextlib.suppress(OSError):
+            times.append(os.stat(folder / name).st_mtime)
+    return max(times, default=None)
+
+
+def keep_tracker_current():
+    """Have the tracker run, on this version of the plugin, while a calibration plays.
+
+    An update replaces the plugin's files and restarts nothing.  A tracker that
+    was running goes on with the code it started with, and one that an older
+    version had stopped stays stopped, both until the next login; what the
+    tracker does for the calibrated output would wait that long as well.  So
+    the status looks, and starts it again where it is behind.  That is
+    silent: the filter itself is not touched.  Returns whether it did.
+
+    Nobody has to ask for that status.  After an update the shell builds every
+    plugin again from its new files, and the panel asks as it loads.
+    """
+    try:
+        if not PROFILE.exists() or graph_kind() != "calibrator" or not service_active():
+            return False
+        running, started = tracker_state()
+        if running:
+            changed = plugin_code_changed_at()
+            # Whole seconds: within the same second it
+            # is taken for current, and never started twice for one update.
+            # A file dated ahead of the clock would look newer than every
+            # start, and have it restarted at each status until that day.
+            if started is None or changed is None or not started < math.floor(changed) <= time.time():
+                return False
+        if running:
+            stop_loudness_tracker()
+        start_loudness_tracker()
+        if running:
+            keep_plain_sound()
+        return True
+    except (subprocess.CalledProcessError, OSError, ValueError):
+        return False
+
+
+def keep_plain_sound():
+    """Write the plain sound's controls again while the calibration is switched off; True when written.
+
+    A tracker of 1.3.0 or before writes the calibration's own gain as it
+    stops, also over the plain sound, which then plays louder by what the
+    correction takes away.  This version's tracker leaves the plain sound
+    alone, so nothing would put that right: after an older one was stopped,
+    the level the plain sound was matched to is written again.
+    """
+    try:
+        with state_lock(COMMAND_LOCK_WAIT_SECONDS):
+            profile = playing_profile()
+            if profile is None or not compare_state()["bypass"]:
+                return False
+            return apply_controls_live(transparent_controls(level_match_db=bypass_level_match(profile)))
+    except (SystemExit, subprocess.CalledProcessError, OSError, ValueError):
+        # SystemExit: a measurement holds the state, and puts back what it found.
+        return False
+
+
+def dynamic_bass_controls(fit, volume_db):
+    """Only attenuate the optional shelf. Older fits keep their static sound.
+
+    So does a fit whose figures for it are not numbers within the range a
+    shared one is held to.  The tracker reads them on every volume change: a
+    zero to divide by would stop it there, and the next status would start it again
+    without end.
+    """
+    shelf, protection = fit.get("bass_shelf"), fit.get("bass_protection")
+    if not isinstance(shelf, dict) or not isinstance(protection, dict):
+        return {}
+    try:
+        lift = float(shelf.get("gain_db", 0))
+        start = float(protection.get("taper_start_db", -3.0))
+        floor = float(protection.get("taper_floor", 0.0))
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: a whole number of hundreds of digits.
+        return {}
+    # A figure that is not a number fails every one of these comparisons.
+    if not (0.0 < lift < math.inf and -9.0 <= start <= -1.0 and 0.0 <= floor <= 1.0):
+        return {}
+    fraction = floor + (1.0 - floor) * min(1.0, max(0.0, float(volume_db) / start))
+    gain = round(lift * fraction, 3)
+    return {"bs_l:Gain": gain, "bs_r:Gain": gain}
+
+
+def needs_volume_tracker(profile):
+    return (profile.get("loudness_compensation") == "on"
+            or bool(dynamic_bass_controls(profile.get("fit") or {}, 0)))
 
 
 def loudness_toggle():
@@ -470,17 +647,20 @@ def loudness_toggle():
         method = activate_profile(profile)
     write_atomic(PROFILE, json.dumps(profile, indent=2) + "\n")
 
-    if wanted == "on":
+    if needs_volume_tracker(profile):
         start_loudness_tracker()
     else:
-        stop_loudness_tracker()
+        idle_loudness_tracker()
     return {
         "loudness_compensation": wanted,
-        "tracker": "starting" if wanted == "on" else "stopping",
+        "tracker": "starting",
         "method": method,
         "message": ("Loudness compensation on, following the volume"
                     if wanted == "on" else "Loudness compensation off"),
     }
+
+
+SILENT_VOLUME_DB = -120.0
 
 
 def parse_sink_volume_db(text):
@@ -490,20 +670,18 @@ def parse_sink_volume_db(text):
     number and its unit as separate words, and one group per channel.  The
     loudest is the one to follow: it is what sets how loud the speakers are.
     """
-    levels = [
-        float(value)
-        for value, unit in zip(text.split(), text.split()[1:])
-        if unit.rstrip(",") == "dB" and _is_number(value)
-    ]
-    return max(levels) if levels else 0.0
-
-
-def _is_number(value):
-    try:
-        float(value)
-        return True
-    except ValueError:
-        return False
+    # pactl follows LC_NUMERIC, including decimal commas such as -9,08 dB.
+    words = text.split()
+    levels = []
+    for value, unit in zip(words, words[1:]):
+        if unit.rstrip(",") != "dB":
+            continue
+        try:
+            levels.append(float(value.replace(",", ".")))
+        except ValueError:
+            continue
+    # At zero pactl prints -inf, which no difference can be taken from.
+    return max(max(levels), SILENT_VOLUME_DB) if levels else 0.0
 
 
 def sink_volume_db(name):
@@ -565,9 +743,10 @@ def listening_sink(profile=None):
     Not this filter's own.  The volume keys deliberately resolve through a DSP
     sink to the device behind it, so that the keys move real loudness and the
     processing keeps seeing full-scale input; this filter's volume therefore
-    never moves, and reading it reports full volume however quiet the room is.
+    stays at full, and reading it reports that however quiet the room is.
     Following it would leave the contour flat at every setting, which is what
-    it did.
+    it did.  The keys only reach it while the speakers are gone and nothing
+    plays in their place, and settle_filter_volume puts that right.
     """
     if profile is None:
         profile = load_profile(PROFILE)
@@ -575,9 +754,11 @@ def listening_sink(profile=None):
     return name or VIRTUAL_SINK
 
 
-def physical_sinks():
+def physical_sinks(sinks=None):
     """Only real outputs are offered, so a calibration cannot measure itself."""
-    return [item for item in pactl_json("sinks") if is_physical_sink(item.get("name", ""))]
+    if sinks is None:
+        sinks = pactl_json("sinks")
+    return [item for item in sinks if is_physical_sink(item.get("name", ""))]
 
 
 def is_measurement_microphone(name):
@@ -734,6 +915,63 @@ class DeviceSilenced(ValueError):
     """A speaker or microphone is muted or at zero volume; nothing was played."""
 
 
+def on_headphone_port(sink):
+    """The speakers and headphone jack can share a sink. Only its active port counts."""
+    active = sink.get("active_port") if isinstance(sink, dict) else None
+    if not isinstance(active, str) or not active:
+        return False
+    return bool(re.fullmatch(r"analog-output-headphones(?:-[0-9]+)?", active)) or any(
+        isinstance(port, dict) and port.get("name") == active
+        and str(port.get("type")).lower() in ("headphones", "headset")
+        for port in sink.get("ports") or []
+    )
+
+
+def refuse_headphone_port(sink):
+    if on_headphone_port(sink):
+        raise ValueError("The speaker output is using headphones. Unplug them or select the speaker port and measure again.")
+
+
+def same_sound_card(sink, speaker):
+    """Whether this output belongs to the speakers' own sound card, whose outputs are all named after it."""
+    name = sink.get("name")
+    card = (sink.get("properties") or {}).get("device.name")
+    return (isinstance(name, str) and bool(SINK_NAME_PATTERN.fullmatch(name)) and name.startswith("alsa_output.")
+            and isinstance(card, str) and card.startswith("alsa_card.")
+            and str(speaker).startswith("alsa_output." + card[len("alsa_card."):] + "."))
+
+
+def nothing_plugged_in(sink):
+    """Whether the port this output plays on reports that nothing is plugged into it."""
+    active = next((port for port in sink.get("ports") or []
+                   if isinstance(port, dict) and port.get("name") == sink.get("active_port")), {})
+    return active.get("availability") == "not available"
+
+
+def headphones_instead(sinks, speaker):
+    """The output where headphones play in the speakers' place, or None.
+
+    Laptops do this in two ways.  Most keep one output and switch its port to
+    the headphone jack: that output itself is returned.  Others remove the
+    speaker output and put a headphone output of the same sound card in its
+    place: that one is returned.  Nothing else counts, so a monitor, a
+    Bluetooth speaker or a card switched to another profile is never chosen
+    here; where the sound goes then is the user's choice, as it always was.
+    """
+    own = next((item for item in sinks if item.get("name") == speaker), None)
+    if own is not None:
+        return speaker if on_headphone_port(own) else None
+    return min((item["name"] for item in sinks
+                if same_sound_card(item, speaker) and on_headphone_port(item) and not nothing_plugged_in(item)),
+               default=None)
+
+
+def speakers_away(sinks, speaker):
+    """Whether the calibrated speakers cannot be heard now: gone, or switched to headphones."""
+    own = next((item for item in sinks if item.get("name") == speaker), None)
+    return own is None or on_headphone_port(own)
+
+
 def refuse_silenced_devices(sink_names, mic_name):
     """Stop before the first probe when the sound settings already explain a silence."""
     try:
@@ -745,20 +983,49 @@ def refuse_silenced_devices(sink_names, mic_name):
         reason = silenced_reason(sinks.get(name))
         if reason:
             raise DeviceSilenced(
-                f"{short_label(label(sinks[name]))} {reason} in the sound settings, so nothing "
-                "was played. Unmute it or raise its volume, then measure again.")
+                f"The speaker output {short_label(label(sinks[name]))} {reason} in the sound settings, "
+                "so nothing was played. Unmute it or raise its volume, then measure again.")
+        refuse_headphone_port(sinks.get(name, {}))
     reason = silenced_reason(sources.get(mic_name))
     if reason:
         raise DeviceSilenced(
-            f"{short_label(label(sources[mic_name]))} {reason} in the sound settings, so it would "
-            "record nothing and nothing was played. Unmute it or raise its input volume, then "
-            "measure again.")
+            f"The microphone {short_label(label(sources[mic_name]))} {reason} in the sound settings, "
+            "so it would record nothing and nothing was played. Unmute it or raise its input volume, "
+            "then measure again.")
+
+
+def linked_smart_filters(sinks):
+    """Match a smart filter's playback stream to the sink it actually feeds."""
+    groups = {}
+    for sink in sinks:
+        props = sink.get("properties") or {}
+        group = props.get("node.link-group")
+        if (group and sink.get("name") != VIRTUAL_SINK
+                and str(props.get("filter.smart")).lower() in ("true", "1")
+                and str(props.get("filter.smart.disabled")).lower() not in ("true", "1")):
+            groups[group] = short_label(label(sink)) or short_label(sink.get("name")) or "A smart filter"
+    if not groups:
+        return {}
+    try:
+        streams = pactl_json("sink-inputs")
+    except (subprocess.CalledProcessError, ValueError, OSError):
+        # A failed lookup should never hide the device picker.
+        return {}
+    linked = {}
+    for stream in streams:
+        group = (stream.get("properties") or {}).get("node.link-group")
+        if group in groups and stream.get("sink") is not None:
+            linked.setdefault(str(stream["sink"]), groups[group])
+    return linked
 
 
 def devices_payload():
     default_source = run(
         ["pactl", "get-default-source"], check=False, capture=True
     ).stdout.strip()
+
+    sinks = pactl_json("sinks")
+    filters = linked_smart_filters(sinks)
 
     def public(item, kind):
         name = item["name"]
@@ -780,7 +1047,8 @@ def devices_payload():
         }
     return {
         "chosen": load_selection(),
-        "sinks": [public(item, "speaker") for item in physical_sinks()],
+        "sinks": [dict(public(item, "speaker"), smartFilter=filters.get(str(item.get("index"))))
+                  for item in physical_sinks(sinks)],
         "microphones": [public(item, "microphone") for item in microphones()],
     }
 
@@ -996,6 +1264,11 @@ def loudness_level_db(sink_volume_db):
     return float(np_free_clip(volume - extra, LOUDNESS_FLOOR_DB, 0.0))
 
 
+def loudness_makeup_linear(level_db):
+    """The gain to add during playback and remove during verification."""
+    return 10.0 ** (-level_db * LOUDNESS_MAKEUP_SHARE / 20.0)
+
+
 def loudness_controls(sink_volume_db, enabled, input_gain_linear=1.0):
     """Compensator settings for the level the speakers are playing at.
 
@@ -1007,7 +1280,7 @@ def loudness_controls(sink_volume_db, enabled, input_gain_linear=1.0):
     limiter instead, which the signal reaches after the compensator.
     """
     level = loudness_level_db(sink_volume_db) if enabled else 0.0
-    makeup = 10.0 ** (-level * LOUDNESS_MAKEUP_SHARE / 20.0)
+    makeup = loudness_makeup_linear(level)
     return {
         "loudcomp:enabled": 1.0 if enabled else 0.0,
         "loudcomp:volume": level,
@@ -1030,13 +1303,13 @@ LOUDNESS_RAMP_MAX_WRITES = 16
 def loudness_ramp(start, target):
     """The writes that take the compensator from one level to the next.
 
-    Both moving controls advance together, in equal decibel steps of at most
+    The moving controls advance together, in equal decibel steps of at most
     ``LOUDNESS_RAMP_STEP_DB``, so the make-up and the contour never get ahead
     of each other; the final write is the whole target, so nothing is left to
     rounding. A change too large for the write limit takes bigger steps
     rather than longer: it is a slider being dragged, and must not lag.
     """
-    moving = ("loudcomp:volume", "limiter:g_in")
+    moving = ("loudcomp:volume", "limiter:g_in", "bs_l:Gain", "bs_r:Gain")
 
     def as_db(name, controls):
         value = float(controls[name])
@@ -1163,6 +1436,7 @@ def graph_controls(fit_payload, *, deep_bass=False,
         gain_db = float((fit_payload.get("channel_trim") or {}).get(f"{'left' if side == 'l' else 'right'}_db", 0.0))
         controls[f"bal_{side}:Mult"] = round(10.0 ** (gain_db / 20.0), 6)
         controls[f"bal_{side}:Add"] = 0.0
+    controls.update(dynamic_bass_controls(fit_payload, sink_volume_db))
     controls.update(harmonic_controls(corner, deep_bass))
     controls.update(limiter_timing_controls())
     # Last, because the compensation's make-up rides on the limiter's input
@@ -1176,8 +1450,19 @@ def _number(value):
     return f"{float(value):.4f}".rstrip("0").rstrip(".") or "0"
 
 
+# Asks the sound server not to give a node the volume and mute it remembered.
+RESTORE_OFF = "state.restore-props = false"
+
+
 def filter_config(sink, fit_payload, *, deep_bass=False,
                   loudness_compensation=False, sink_volume_db=0.0):
+    """The filter-chain that is the calibrated output.
+
+    Both of its nodes ask the sound server not to restore their volume and
+    mute (state.restore-props).  It stores them per name and gave a filter
+    that was once turned down or muted the same again at every start, which
+    is why neither a restart nor a reinstall brought the sound back.
+    """
     sink = checked_sink_name(sink)
     controls = graph_controls(
         fit_payload, deep_bass=deep_bass,
@@ -1257,6 +1542,7 @@ context.modules = [
       media.class = Audio/Sink
       node.nick = "{SINK_LABEL}"
       node.description = "{SINK_LABEL}"
+      {RESTORE_OFF}
     }}
     playback.props = {{
       node.name = "{VIRTUAL_SINK}_output"
@@ -1265,6 +1551,7 @@ context.modules = [
       node.dont-move = true
       node.dont-fallback = true
       node.linger = true
+      {RESTORE_OFF}
     }}
   }} }}
 ]
@@ -1294,16 +1581,199 @@ def sink_description(name):
     return name
 
 
+def set_sink_mute(name, muted):
+    return run(["pactl", "set-sink-mute", name, "1" if muted else "0"],
+               check=False, capture=True).returncode == 0
+
+
+def hand_on_mute(sinks, speaker):
+    """Move a mute of the calibrated output to the speakers; False when that failed.
+
+    Speakers first, so nothing is heard on the way.  The mute key reaches the
+    speakers and not the filter, so a muted filter could only be undone in a
+    mixer.
+    """
+    if not any(item.get("name") == VIRTUAL_SINK and item.get("mute") is True for item in sinks):
+        return True
+    return set_sink_mute(speaker, True) and set_sink_mute(VIRTUAL_SINK, False)
+
+
+def hand_on_volume(speaker, ours, theirs):
+    """Move what the calibrated output is turned down by to the speakers; False when that failed.
+
+    The two volumes multiply, so moving the attenuation keeps the loudness;
+    the speakers go down first, so nothing jumps on the way.
+    """
+    if volume_near(ours, BASE_VOLUME, 0.1):
+        return True
+    # A filter turned above 100% goes back to it; that boost is not passed on.
+    shares = [min(value, BASE_VOLUME) for value in ours]
+    if len(shares) != len(theirs):
+        loudest = max(shares)
+        if loudest and not volume_near(shares, loudest, 0.1):
+            # A balance has no place on speakers with other channels.  It
+            # stays where it was set: at full, the quiet side would be heard.
+            return True
+        shares = [loudest] * len(theirs)
+    lowered = [round(share * value / BASE_VOLUME) for share, value in zip(shares, theirs)]
+    if not set_sink_volume(speaker, lowered):
+        return False
+    if not set_sink_volume(VIRTUAL_SINK, [BASE_VOLUME] * len(ours)):
+        # Left lowered, the next try would take the same attenuation off twice.
+        # Only where the filter is still down, though: one that did go up, with
+        # just the answer lost on the way, would leave the speakers at full.
+        if not filter_at_full():
+            set_sink_volume(speaker, theirs)
+        return False
+    return True
+
+
+def filter_at_full():
+    """Whether the calibrated output stands at 100% now; False when that cannot be read."""
+    try:
+        return volume_near(sink_volume_values(pactl_json("sinks"), VIRTUAL_SINK), BASE_VOLUME, 0.1)
+    except (subprocess.CalledProcessError, ValueError, OSError):
+        return False
+
+
+def settle_filter_volume(sinks=None, *, mute=True):
+    """Hand what the calibrated output is turned down by, and its mute, to the speakers.
+
+    Its own volume is meant to stay at 100%, unmuted.  Where plugging in
+    headphones takes the speaker output away, the volume keys find no device
+    behind the filter and turn or mute the filter itself, and it is still that
+    way when the speakers return.
+
+    While the speakers are away it is left as it is: raised then, what the user
+    turned down would be forgotten and the speakers would come back at full.
+    False when the volumes could not be read or set.
+    """
+    speaker = listening_sink()
+    if sinks is None:
+        try:
+            sinks = pactl_json("sinks")
+        except (subprocess.CalledProcessError, ValueError, OSError):
+            return False
+    ours = sink_volume_values(sinks, VIRTUAL_SINK)
+    theirs = sink_volume_values(sinks, speaker)
+    if speaker == VIRTUAL_SINK or ours is None or theirs is None or speakers_away(sinks, speaker):
+        return True
+    speaker = checked_sink_name(speaker)
+    if mute and not hand_on_mute(sinks, speaker):
+        return False
+    return hand_on_volume(speaker, ours, theirs)
+
+
+# Where the sound was sent while headphones played, to take back only that.
+STEPPED_ASIDE = DATA / "stepped-aside.json"
+
+
+def stepped_aside_to():
+    try:
+        note = json.loads(read_text_bounded(STEPPED_ASIDE, 4096, missing_ok=True) or "null")
+    except (OSError, ValueError, RecursionError):
+        return None
+    name = note.get("to") if isinstance(note, dict) else None
+    return name if isinstance(name, str) and SINK_NAME_PATTERN.fullmatch(name) else None
+
+
+def forget_stepped_aside():
+    with contextlib.suppress(OSError):
+        STEPPED_ASIDE.unlink()
+
+
+def default_sink():
+    """The output that new sound goes to now."""
+    return run(["pactl", "get-default-sink"], check=False, capture=True).stdout.strip()
+
+
+def hand_over_to(headphones):
+    """Make the headphones' output the default and note that this did; False when it could not."""
+    if run(["pactl", "set-default-sink", checked_sink_name(headphones)], check=False).returncode != 0:
+        return False
+    secure_directory(DATA)
+    write_atomic(STEPPED_ASIDE, json.dumps({"to": headphones}) + "\n")
+    # A stream somebody pinned to the calibrated output would stay on it,
+    # unheard.  Moved to the default it is no longer pinned, and follows.
+    for index in streams_on(VIRTUAL_SINK):
+        run(["pactl", "move-sink-input", str(index), "@DEFAULT_SINK@"], check=False)
+    return True
+
+
+def take_back(sinks):
+    """Make the calibration the default again, but only from where the sound was sent.
+
+    An output the user chose meanwhile stays.  Where the headphone output
+    disappears again the sound server falls back to the calibration by
+    itself.  Where it is the speakers' own output, the sound server may not
+    have gone back to it yet when this looks, so the calibration is chosen
+    again whichever of the two is the default.  False when the sound server
+    did not say what the default is, or did not take the calibration: the
+    note is kept then, and it is tried again.
+    """
+    sent = stepped_aside_to()
+    if sent is None:
+        return True
+    if any(item.get("name") == sent for item in sinks):
+        default = default_sink()
+        if not default:
+            return False
+        if default in (sent, VIRTUAL_SINK) and run(
+                ["pactl", "set-default-sink", VIRTUAL_SINK], check=False).returncode != 0:
+            return False
+    forget_stepped_aside()
+    return True
+
+
+def step_aside(sinks=None):
+    """Let headphones have the sound while they play in the speakers' place.
+
+    The calibration belongs to the speakers it measured.  As the default
+    output it kept the sound while headphones were in: through the speakers'
+    correction where they share an output, and nowhere at all where the
+    speaker output is gone, which is when the volume keys ended up on the
+    filter.  So while headphones play instead, the default output becomes
+    theirs, and the keys and the sound follow it; when the speakers are back
+    it returns to the calibration.  False when the outputs could not be read.
+    """
+    speaker = listening_sink()
+    if speaker == VIRTUAL_SINK:
+        return True
+    try:
+        if sinks is None:
+            sinks = pactl_json("sinks")
+        if not any(item.get("name") == VIRTUAL_SINK for item in sinks):
+            return True
+        if not speakers_away(sinks, speaker):
+            return take_back(sinks)
+        headphones = headphones_instead(sinks, speaker)
+        if headphones is None or default_sink() != VIRTUAL_SINK:
+            return True
+        return hand_over_to(headphones)
+    except (subprocess.CalledProcessError, ValueError, OSError):
+        return False
+
+
 def use_calibrated_output():
     """Send the sound back through the calibration.
 
     Plugging in headphones or connecting a speaker moves the default output,
     which takes the filter out of the path.  Nothing is broken when that
     happens and nothing is changed behind the user's back; this is the way
-    back, asked for.
+    back, asked for.  Asked for, it has to be heard, so the calibrated output's
+    own volume is put right and its own mute is dropped, not handed on.
     """
-    if not any(item.get("name") == VIRTUAL_SINK for item in pactl_json("sinks")):
+    sinks = pactl_json("sinks")
+    if not any(item.get("name") == VIRTUAL_SINK for item in sinks):
         raise SystemExit("The calibrated output is not running; install a calibration first.")
+    speaker = listening_sink()
+    if speaker != VIRTUAL_SINK and speakers_away(sinks, speaker):
+        raise SystemExit("The calibrated speakers are not available right now. If headphones are "
+                         "plugged in, unplug them and try again.")
+    if not settle_filter_volume(sinks, mute=False):
+        raise SystemExit("The volume of the calibrated output could not be put right; try again.")
+    run(["pactl", "set-sink-mute", VIRTUAL_SINK, "0"], check=False)
+    forget_stepped_aside()
     move_apps(VIRTUAL_SINK)
     return {**status_payload(), "message": "Sound is going through the calibration again."}
 
@@ -1342,7 +1812,7 @@ def wait_for_sink(name, attempts=30):
 
 def _stored_compare_state():
     try:
-        state = json.loads(read_text_bounded(COMPARE_STATE) or '')
+        state = parse_json(read_text_bounded(COMPARE_STATE) or '')
     except (OSError, ValueError):
         state = {}
     return state if isinstance(state, dict) else {}
@@ -1378,7 +1848,7 @@ def transparent_controls(level_match_db=0.0):
 def profile_summary(path):
     """A short label for a saved profile, or None when there is none."""
     try:
-        profile = json.loads(read_text_bounded(path) or '')
+        profile = parse_json(read_text_bounded(path) or '')
     except (OSError, ValueError):
         return None
     return profile_summary_of(profile) if isinstance(profile, dict) else None
@@ -1391,10 +1861,11 @@ def profile_summary_of(profile):
     # The microphone comes right after the date: with one profile per kind of
     # microphone, that is the word that tells the two apart.
     kind = microphone_kind(profile)
+    positions = "3 positions · " if (profile.get("measurement") or {}).get("positions") else ""
     return {
         "created_at": profile.get("created_at"),
         "microphone_kind": kind,
-        "label": f"{created} · {MICROPHONE_KIND_LABELS[kind]} · "
+        "label": f"{created} · {MICROPHONE_KIND_LABELS[kind]} · {positions}"
                  f"{fit.get('filter_count', 0)} filters · "
                  f"{VOICING_LABELS.get(profile.get('voicing'), 'neutral')} · "
                  f"{BASS_LABELS.get(profile.get('bass'), 'normal bass')} · "
@@ -1444,7 +1915,7 @@ def tuning_node_id():
             except (KeyError, TypeError, ValueError):
                 break
     try:
-        nodes = json.loads(run(["pw-dump"], capture=True).stdout)
+        nodes = parse_json(run(["pw-dump"], capture=True).stdout)
     except (subprocess.CalledProcessError, ValueError, OSError):
         return None
     for node in nodes:
@@ -1459,7 +1930,7 @@ def tuning_node_id():
 def live_controls(node_id):
     """The running filter graph's controls by name."""
     try:
-        nodes = json.loads(run(["pw-dump", str(node_id)], capture=True).stdout)
+        nodes = parse_json(run(["pw-dump", str(node_id)], capture=True).stdout)
     except (subprocess.CalledProcessError, ValueError, OSError):
         return {}
     for node in nodes:
@@ -1482,6 +1953,76 @@ def write_controls(node_id, controls):
         ["pw-cli", "set-param", str(node_id), "Props", f"{{ params = [ {payload} ] }}"],
         check=False, capture=True,
     ).returncode == 0
+
+
+class ControlSession:
+    """One ``pw-cli`` kept open, so a ramp costs one process, not one per step.
+
+    ``write_controls`` forks a process and connects a client for every write,
+    and that costs more than the write itself: about twenty milliseconds here.
+    A ramp meant to step every ``RAMP_INTERVAL_SECONDS`` was really stepping at
+    that plus a spawn, and one key press opened and closed a client per step.
+    This streams the steps into one client instead.
+
+    Nothing it says is read.  An interactive pw-cli also prints every object
+    that comes and goes on the bus, for as long as it lives.  Read only while
+    a ramp was written, that filled its pipe between two ramps and stalled it,
+    so the next volume change failed; and waiting for it to go quiet, to know
+    it had connected, never ended on a busy bus.  What has to be known to have
+    landed, the last step of a ramp and any write that stands alone, goes
+    through ``write_controls``, which has an exit code.
+    """
+
+    # A command sent before the remote is connected is refused as an unknown global.
+    CONNECT_SECONDS = 0.15
+
+    def __init__(self, argv=None):
+        self.argv = list(argv or ["pw-cli"])
+        self.process = None
+
+    def _start(self):
+        self.close()
+        try:
+            self.process = subprocess.Popen(
+                self.argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, bufsize=0)
+            # A pw-cli that stops reading fills its pipe; a write that would
+            # then wait is refused instead, and the session started again.
+            os.set_blocking(self.process.stdin.fileno(), False)
+        except OSError:
+            self.close()
+            return False
+        time.sleep(self.CONNECT_SECONDS)
+        if self.process.poll() is not None:
+            self.close()
+            return False
+        return True
+
+    def write(self, node_id, controls):
+        """Stream one step; False when there is no pw-cli to take it."""
+        if self.process is None or self.process.poll() is not None:
+            if not self._start():
+                return False
+        payload = " ".join(
+            f'"{name}" {float(value):.6f}' for name, value in controls.items())
+        line = f"set-param {node_id} Props {{ params = [ {payload} ] }}\n".encode()
+        try:
+            if self.process.stdin.write(line) != len(line):
+                raise OSError("pw-cli is not taking what is written to it")
+        except (BrokenPipeError, OSError, ValueError):
+            self.close()
+            return False
+        return True
+
+    def close(self):
+        process, self.process = self.process, None
+        if process is None:
+            return
+        with contextlib.suppress(OSError):
+            process.kill()
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            process.wait(timeout=2)
+        process.stdin.close()
 
 
 def apply_controls_live(controls):
@@ -1565,6 +2106,33 @@ def running_target():
     return match.group(1) if match else None
 
 
+def refresh_filter_file():
+    """Give a filter file written by an older version what it lacks; True when it was changed.
+
+    The file is only written when a setting changes, so a filter installed
+    before it asked not to be given a remembered volume and mute would go on
+    getting them at every start.  Those two lines are added and nothing else
+    is touched, and nothing is restarted: the file is read when the filter
+    next starts.
+    """
+    try:
+        text = read_text_bounded(FRAGMENT) or ""
+    except (OSError, ValueError):
+        return False
+    if not text.startswith(CALIBRATOR_HEADER) or "state.restore-props" in text:
+        return False
+    # Each of the two nodes' properties, up to the brace that closes them.
+    props = re.compile(r"^( *)((?:capture|playback)\.props = \{\n(?:\1 +\S.*\n)*)\1\}", re.MULTILINE)
+    fresh, nodes = props.subn(lambda found: f"{found[1]}{found[2]}{found[1]}  {RESTORE_OFF}\n{found[1]}}}", text)
+    if nodes != 2:
+        return False
+    try:
+        write_atomic(FRAGMENT, fresh)
+    except OSError:
+        return False
+    return True
+
+
 @contextlib.contextmanager
 def added_sound_silenced():
     """Mute everything that invents sound while the filters are measured.
@@ -1578,10 +2146,9 @@ def added_sound_silenced():
     so the filters under test are untouched.
     """
     node_id = tuning_node_id() if service_active() else None
-    if node_id is None:
-        yield False
-        return
-    live = live_controls(node_id)
+    live = live_controls(node_id) if node_id is not None else {}
+    if not live:
+        raise ValueError("Cannot read the tuning controls. Switch the calibration on and retry the check.")
     running, quiet = {}, {}
 
     harmonics = {name: value for name, value in live.items()
@@ -1597,7 +2164,7 @@ def added_sound_silenced():
         # The make-up that pays back the contour's attenuation lives on the
         # limiter, so silencing the contour has to take that back off too, or
         # the speaker would be measured louder than it plays.
-        makeup = 10.0 ** (-float(compensation.get("loudcomp:volume", 0.0)) / 20.0)
+        makeup = loudness_makeup_linear(float(compensation.get("loudcomp:volume", 0.0)))
         gain = float(live.get("limiter:g_in", 1.0))
         running.update(compensation)
         running["limiter:g_in"] = gain
@@ -1605,13 +2172,19 @@ def added_sound_silenced():
                       "loudcomp:volume": 0.0, "loudcomp:input": 1.0,
                       "limiter:g_in": round(gain / makeup, 6)})
 
-    if not quiet or not apply_controls_live(quiet):
+    if not quiet:
         yield False
         return
     try:
+        if not apply_controls_live(quiet):
+            raise ValueError("Cannot temporarily disable playback effects. No check was recorded.")
         yield True
     finally:
-        apply_controls_live(running)
+        if tuning_node_id() != node_id or not apply_controls_live(running):
+            original = load_profile(PROFILE)
+            if original and graph_kind() == "calibrator":
+                activate_profile(original)
+            raise ValueError("The tuning controls changed during the check. Check the output and retry.")
 
 
 @contextlib.contextmanager
@@ -1694,33 +2267,95 @@ def bypass_toggle():
 
 
 def restart_tuning():
+    """Start the tuning host, or restart it with the graph on disk.
+
+    Starting it is switching the calibration on, so everything playing moves
+    to it and it becomes the default output.  A restart only puts back what
+    played through it: while the host restarts its streams fall back to
+    another output for a moment, and a stream on headphones or HDMI was never
+    the calibration's to take.
+    """
     require_pipewire()
+    running = calibration_sink_present()
+    streams = streams_on(VIRTUAL_SINK) if running else []
+    default = default_sink() if running else ""
+    kept = filter_volume_to_keep() if running else None
     stop_tuning_host()
     if not HOST.is_file() or not FRAGMENT.is_file():
         raise SystemExit("Tuning config is missing; install a calibration first.")
     _start_pipewire_host(HOST_BASENAME, TUNING_PID)
-    for _ in range(40):
-        if any(item.get("name") == VIRTUAL_SINK for item in pactl_json("sinks")):
-            move_apps(VIRTUAL_SINK)
-            return
-        time.sleep(0.25)
-    stop_tuning_host()
-    raise SystemExit(
-        "The tuning sink did not appear. Is PipeWire running? "
-        f"Check {HOST} and {FRAGMENT}."
-    )
+    if not wait_for_sink(VIRTUAL_SINK, 30):
+        stop_tuning_host()
+        raise SystemExit(
+            "The tuning sink did not appear. Is PipeWire running? "
+            f"Check {HOST} and {FRAGMENT}."
+        )
+    if kept:
+        values, muted = kept
+        set_sink_volume(VIRTUAL_SINK, values)
+        if muted:
+            set_sink_mute(VIRTUAL_SINK, True)
+    # A filter written by an older version was given back the volume and mute
+    # the sound server remembered for it.
+    settle_filter_volume()
+    if not running:
+        move_apps(VIRTUAL_SINK)
+        return
+    for index in streams:
+        run(["pactl", "move-sink-input", str(index), VIRTUAL_SINK], check=False)
+    if default == VIRTUAL_SINK:
+        run(["pactl", "set-default-sink", VIRTUAL_SINK], check=False)
 
 
-def install_profile(profile):
-    require_pipewire()
+def filter_volume_to_keep():
+    """Before the filter restarts: what it is turned down by, which the new one would not have.
+
+    The new filter starts at 100%, unmuted.  One that was turned down or muted
+    and had not been handed to the speakers yet would come back at full.  So
+    it is handed on first, the speakers being lowered before the filter goes.
+    What cannot be handed on, the speakers being away, is returned for the new
+    filter as (volumes, muted); None when there is nothing to keep.
+    """
+    settle_filter_volume()
+    try:
+        sinks = pactl_json("sinks")
+    except (subprocess.CalledProcessError, ValueError, OSError):
+        return None
+    ours = sink_volume_values(sinks, VIRTUAL_SINK)
+    muted = any(item.get("name") == VIRTUAL_SINK and item.get("mute") is True for item in sinks)
+    if ours is None or (volume_near(ours, BASE_VOLUME, 0.1) and not muted):
+        return None
+    return [min(value, BASE_VOLUME) for value in ours], muted
+
+
+def require_limiter():
     if not LIMITER_PROBE.exists():
         raise SystemExit(
             f"The filter chain needs {LIMITER_PACKAGE}, which this machine does "
             "not have. The panel can install it for you, or run:\n"
             f"  sudo apt install -y {LIMITER_PACKAGE}"
         )
+
+
+def install_profile(profile):
+    require_pipewire()
+    require_limiter()
     secure_directory(DATA, repair_contents=True)
+    previous = load_profile(PROFILE)
+    baseline = load_verification() if previous and comparable_profiles(previous, profile) else None
+    # Into the library first: what played until now is written back to its
+    # own entry, and this one is added as the one that plays.
     library_add(profile)
+    pending = DATA / "pending-comparison.json"
+    if (baseline and not baseline["stale"] and baseline["verdict"] == "pass"
+            and baseline.get("speaker_volume_db") is not None
+            and profile_identity(previous) != profile_identity(profile)):
+        write_atomic(pending, json.dumps({
+            "installed": profile["library_played_at"], "candidate": profile_identity(profile),
+            "previous": profile_identity(previous), "check": baseline,
+        }))
+    else:
+        pending.unlink(missing_ok=True)
     write_compare_state({"bypass": False})
     for path in (HOST, FRAGMENT):
         backup(path)
@@ -1731,11 +2366,17 @@ def install_profile(profile):
 
 
 def load_profile(path):
+    """A profile, or None for anything that is not one: a missing or refused
+    file, broken JSON, or JSON of another shape, which would otherwise stop
+    every status that reads it."""
     try:
         profile = json.loads(read_text_bounded(path) or '')
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
-    if not profile.get("fit") or not profile.get("speaker", {}).get("name"):
+    if not isinstance(profile, dict):
+        return None
+    fit, speaker = profile.get("fit"), profile.get("speaker")
+    if not isinstance(fit, dict) or not fit or not isinstance(speaker, dict) or not speaker.get("name"):
         return None
     return profile
 
@@ -1753,8 +2394,9 @@ def compare_payload(profile=None):
 
 # ---- the calibration library ---------------------------------------------------
 # Every calibration that played is kept on disk, so any of them is one click
-# away: the last LIBRARY_KEEP of one's own, every pinned one, and every one
-# loaded from the registry.  Nothing runs for them and nothing is held in
+# away: the last LIBRARY_KEEP of one's own, the last LIBRARY_SHARED_KEEP loaded
+# from the registry, and every pinned one, of which there are at most
+# LIBRARY_PINNED_MAX.  Nothing runs for them and nothing is held in
 # memory.  PROFILE is the one that plays and the live copy of its entry: the
 # bass, loudness and deep-bass switches change PROFILE alone, and it is
 # written back into its entry before anything else plays.  The index holds
@@ -1820,15 +2462,36 @@ def _clean_entry(item):
     }
 
 
+class LibraryUnreadable(SystemExit):
+    """The index is there and cannot be used: nothing in the list may change."""
+
+
+LIBRARY_UNREADABLE = ("The list of calibrations cannot be read (library/index.json), so nothing in it "
+                      "was changed. Move that file away and the list is rebuilt from the calibrations "
+                      "themselves; pins are not kept, so pin again the ones to keep.")
+
+
 def _read_index():
+    """The index, or None when there is none yet.
+
+    An index that is there but refused or unreadable is not "none": rebuilding
+    over it would forget every pin, and the next prune would then delete
+    calibrations that were pinned.  So it stops every change instead.  An
+    empty file holds no pins to forget, and counts as none.
+    """
     try:
-        data = json.loads(read_text_bounded(LIBRARY_INDEX) or "null")
+        text = read_text_bounded(LIBRARY_INDEX)
+        if text is None or not text.strip():
+            return None
+        data = json.loads(text)
     except (OSError, ValueError, RecursionError):
-        return None
+        raise LibraryUnreadable(LIBRARY_UNREADABLE)
     if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
-        return None
+        raise LibraryUnreadable(LIBRARY_UNREADABLE)
     entries, seen = [], set()
-    for item in data["entries"]:
+    # Every row is read, pinned ones however old: one cut here would be
+    # written back by the next change, and its file never pruned.
+    for item in data["entries"][:LIBRARY_SCAN_LIMIT]:
         entry = _clean_entry(item)
         if entry and entry["id"] not in seen and _entry_file(entry["id"]).exists():
             seen.add(entry["id"])
@@ -1861,12 +2524,36 @@ def _store_entry(profile):
     return identifier
 
 
+def _library_files(*, first_only=False):
+    """The entry files in the library directory, by name, with a budget.
+
+    Only names are looked at, at most LIBRARY_SCAN_LIMIT of them; other files
+    lying there are passed over, not a reason to stop looking.
+    """
+    files = []
+    try:
+        with os.scandir(LIBRARY) as listing:
+            for seen, item in enumerate(listing):
+                if seen >= LIBRARY_SCAN_LIMIT:
+                    break
+                stem, _, suffix = item.name.partition(".")
+                if suffix == "json" and LIBRARY_ID.fullmatch(stem):
+                    files.append(LIBRARY / item.name)
+                    if first_only:
+                        break
+    except OSError:
+        return []
+    return sorted(files)
+
+
 def _rebuild_index():
-    """An index from the entry files alone, when the index is gone or unreadable."""
+    """An index from the entry files alone, when there is no index.
+
+    Every calibration found is listed, the most recently played first, so
+    each is still pruned by the usual rules and none is left on disk unlisted.
+    """
     entries = []
-    for file in sorted(LIBRARY.glob("*.json")):
-        if not LIBRARY_ID.fullmatch(file.stem):
-            continue
+    for file in _library_files():
         profile = load_profile(file)
         if profile is None or profile.get("library_id") != file.stem:
             continue
@@ -1933,7 +2620,7 @@ def library_entries():
         entries = _read_index()
         if entries is not None:
             return entries
-        if LIBRARY.is_dir() and any(LIBRARY_ID.fullmatch(file.stem) for file in LIBRARY.glob("*.json")):
+        if LIBRARY.is_dir() and _library_files(first_only=True):
             return _rebuild_index()
         return _migrate()
 
@@ -1952,12 +2639,15 @@ def _write_back(entries):
 
 
 def _prune(entries, playing):
-    """Drop one's own calibrations beyond the LIBRARY_KEEP most recently played."""
-    kept, own = [], 0
+    """Drop unpinned calibrations beyond the most recently played: LIBRARY_KEEP
+    of one's own, LIBRARY_SHARED_KEEP of those loaded from the registry."""
+    kept, counted = [], {"own": 0, "shared": 0}
     for entry in sorted(entries, key=lambda item: item["played_at"], reverse=True):
-        if not entry["pinned"] and entry["source"] != "shared":
-            own += 1
-            if own > LIBRARY_KEEP and entry["id"] != playing:
+        if not entry["pinned"]:
+            kind = "shared" if entry["source"] == "shared" else "own"
+            counted[kind] += 1
+            limit = LIBRARY_SHARED_KEEP if kind == "shared" else LIBRARY_KEEP
+            if counted[kind] > limit and entry["id"] != playing:
                 try:
                     _entry_file(entry["id"]).unlink()
                 except OSError:
@@ -2004,6 +2694,7 @@ def library_play(identifier):
     current = load_profile(PROFILE) or {}
     if current.get("library_id") == identifier:
         return {**status_payload(), "method": "live", "message": "That calibration is already playing."}
+    require_limiter()
     _write_back(entries)
     # Deep bass and the loudness compensation are this machine's switches,
     # not the calibration's: they stay as they are.
@@ -2019,12 +2710,12 @@ def library_play(identifier):
     _store_entry(profile)
     entry["played_at"] = now
     entry["summary"] = _entry_summary(profile)
-    _write_index([entry] + [item for item in entries if item is not entry])
+    _write_index(_prune([entry] + [item for item in entries if item is not entry], identifier))
     method = activate_profile(profile)
-    if profile.get("loudness_compensation") == "on":
+    if needs_volume_tracker(profile):
         start_loudness_tracker()
     else:
-        stop_loudness_tracker()
+        idle_loudness_tracker()
     if entry["source"] == "measured":
         # The microphone comparison follows the calibration that plays.
         try:
@@ -2038,10 +2729,18 @@ def library_play(identifier):
 
 def library_pin(identifier, pinned):
     entries = library_entries()
-    _library_entry(entries, identifier)["pinned"] = bool(pinned)
+    entry = _library_entry(entries, identifier)
+    if pinned and not entry["pinned"] and sum(item["pinned"] for item in entries) >= LIBRARY_PINNED_MAX:
+        raise SystemExit(f"{LIBRARY_PINNED_MAX} calibrations are pinned already; unpin one first.")
+    entry["pinned"] = bool(pinned)
     _write_index(entries)
-    return {**status_payload(), "message": "Pinned: kept until you unpin it" if pinned
-            else "Unpinned: kept while it is among the last ten played"}
+    if pinned:
+        message = "Pinned: kept until you unpin it"
+    elif entry["source"] == "shared":
+        message = f"Unpinned: kept while it is among the last {LIBRARY_SHARED_KEEP} loaded from the registry"
+    else:
+        message = f"Unpinned: kept while it is among your last {LIBRARY_KEEP} played"
+    return {**status_payload(), "message": message}
 
 
 def library_delete(identifier):
@@ -2058,12 +2757,21 @@ def library_delete(identifier):
 
 
 def library_status(profile):
-    """The list as the panel draws it: short labels only, every string cleaned."""
+    """The list as the panel draws it: short labels only, every string cleaned.
+
+    At most LIBRARY_ROWS_LIMIT rows, in the list's order; when there are more,
+    the playing one and the pinned ones are among them before any other.
+    """
     try:
         entries = library_entries()
     except (OSError, SystemExit):
         return []
     playing = (profile or {}).get("library_id")
+    if len(entries) > LIBRARY_ROWS_LIMIT:
+        def rank(entry):
+            return 0 if entry["id"] == playing else 1 if entry["pinned"] else 2
+        shown = {entry["id"] for entry in sorted(entries, key=rank)[:LIBRARY_ROWS_LIMIT]}
+        entries = [entry for entry in entries if entry["id"] in shown]
     rows = []
     for entry in entries:
         summary = _entry_summary(profile) if entry["id"] == playing else entry["summary"]
@@ -2084,19 +2792,35 @@ _STATE_LOCK_HELD = False
 
 
 @contextlib.contextmanager
-def state_lock():
-    """Hold the one lock that every change takes, or say that one is running."""
+def state_lock(wait_seconds=0.0):
+    """Hold the one lock that every change takes, or say that one is running.
+
+    ``wait_seconds`` lets a short holder finish first: the volume tracker takes
+    the lock for the fraction of a second that a ramp lasts.
+    """
     global _STATE_LOCK_HELD
     if _STATE_LOCK_HELD:
         yield
         return
     secure_directory(DATA)
-    descriptor = os.open(STATE_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    descriptor = os.open(STATE_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o600)
     try:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise SystemExit("Another change to the calibration is running; try again when it has finished.")
+        # Checked on the descriptor that is locked: a FIFO, a file of another
+        # user or a second name for some other file is not this lock.
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+            raise SystemExit("The calibrator's lock file is not a plain file of its own; "
+                             f"remove {STATE_LOCK} and try again.")
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise SystemExit(
+                        "Another change to the calibration is running; try again when it has finished.")
+            time.sleep(0.01)
         _STATE_LOCK_HELD = True
         try:
             yield
@@ -2175,6 +2899,25 @@ def die_with_parent():
         pass
 
 
+# WirePlumber remembers a volume per application and applies it to every new
+# stream, so a pw-play that was once turned up plays each sweep too loud: seen
+# as +4.6 dB, enough to push a check into the limiter.  A measurement plays and
+# records at the level it asks for, whatever is remembered.
+PLAIN_STREAM = ("-P", "{ state.restore-props = false }")
+PLAIN_MONITOR_STREAM = ("-P", "{ stream.capture.sink = true state.restore-props = false }")
+# What is played goes to the output it is aimed at, or nowhere.  Left to the
+# session manager, a sweep aimed at the default output follows the default
+# when that changes, to headphones that connect meanwhile, and one whose
+# output is not there, or goes away while it plays, is sent to the default:
+# where plugging in headphones takes the speaker output away, into them.
+# All three are needed.  dont-fallback alone ends every sweep aimed at the
+# default output: the session manager notes that such a stream follows the
+# default, and then no longer finds the output the stream names.  dont-move
+# has that note ignored, dont-reconnect keeps it from being written.
+PINNED_STREAM = ("-P", "{ state.restore-props = false node.dont-fallback = true"
+                       " node.dont-move = true node.dont-reconnect = true }")
+
+
 def stop_recorder(recorder):
     """Stop pw-record and make sure it is gone; a stray one keeps the microphone."""
     if recorder.poll() is None:
@@ -2186,12 +2929,40 @@ def stop_recorder(recorder):
         recorder.wait(timeout=5)
 
 
+# On top of the length of what is played: pw-play connects, plays and drains.
+PLAY_MARGIN_SECONDS = 20.0
+
+
+# Nothing this helper plays lasts longer; a header can claim any length.
+PROGRAM_SECONDS_LIMIT = 600.0
+
+
+def program_seconds(program):
+    """How long a recording lasts, or a generous guess when it cannot be read.
+
+    Asked of a plain file only, opened without waiting: by now the microphone
+    is recording, and a pipe put in the file's place would hold that forever.
+    """
+    import wave
+
+    try:
+        descriptor = os.open(program, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(descriptor, "rb") as raw:
+            if not stat.S_ISREG(os.fstat(raw.fileno()).st_mode):
+                return 120.0
+            with contextlib.closing(wave.open(raw)) as audio:
+                seconds = audio.getnframes() / float(audio.getframerate())
+    except (OSError, EOFError, ValueError, ZeroDivisionError, wave.Error):
+        return 120.0
+    return min(max(seconds, 0.0), PROGRAM_SECONDS_LIMIT)
+
+
 def record_while_playing(
-    sink_name, mic_name, channels, program, recording, lead_seconds, tail_seconds
+    sink_name, mic_name, channels, program, recording, lead_seconds, tail_seconds, *, level_sink=None
 ):
     """Record the microphone while a program plays on the selected sink."""
     command = [
-        "pw-record", f"--target={mic_name}", f"--rate={RATE}",
+        "pw-record", *PLAIN_STREAM, f"--target={mic_name}", f"--rate={RATE}",
         f"--channels={channels}", "--format=s16"]
     if mic_name == ASAHI_RAW_MICROPHONES:
         # PipeWire otherwise chooses FL,FR,LFE for a three-channel recording.
@@ -2203,7 +2974,25 @@ def record_while_playing(
                                 stderr=subprocess.DEVNULL)
     try:
         time.sleep(lead_seconds)
-        run(["pw-play", f"--target={sink_name}", str(program)])
+        # The jack can take over between probes or before the full sweep.
+        # A verification plays through the filter, so check the output behind it.
+        try:
+            sinks = pactl_json("sinks")
+        except (subprocess.CalledProcessError, ValueError, OSError):
+            sinks = []
+        heard = next((sink for sink in sinks if sink.get("name") == (level_sink or sink_name)), None)
+        if heard is None:
+            # Gone, or the sound server did not answer: played now, the sound
+            # goes wherever the sound server sends it, which may be headphones.
+            raise ValueError("The speaker output could not be checked right before playing. "
+                             "Check that the speakers are selected and measure again.")
+        refuse_headphone_port(heard)
+        try:
+            run(["pw-play", *PINNED_STREAM, f"--target={sink_name}", str(program)],
+                timeout=program_seconds(program) + PLAY_MARGIN_SECONDS)
+        except subprocess.CalledProcessError as error:
+            raise ValueError("The sweep did not play to the end on the speaker output. "
+                             "Check that the speakers are selected and measure again.") from error
         time.sleep(tail_seconds)
     finally:
         stop_recorder(recorder)
@@ -2233,10 +3022,33 @@ def playing_applications():
 # are the only handle there is.  These words in a capture switch's name mark
 # processing that changes with the signal, which a sweep cannot measure through.
 MIC_PROCESSING_PATTERN = re.compile(
-    r"drc|agc|auto[ _-]?gain|dynamic range|noise|\bns\b|aec|echo", re.IGNORECASE
+    r"\b(?:drc|agc|ns|aec)\b|auto(?:matic)?[ _-]?gain|dynamic range|"
+    r"noise[ _-]?(?:suppress|reduc|cancel|gate)|echo[ _-]?(?:cancel|suppress)|"
+    r"(?:mic|capture|input).*compress", re.IGNORECASE
 )
 MIC_PROCESSING_NOT_CAPTURE = re.compile(r"playback|speaker|headphone|hdmi", re.IGNORECASE)
 MIC_PROCESSING_STATE = DATA / "microphone-processing-restore.json"
+# A few switches of one sound card, each with its name and values.
+MIC_PROCESSING_RECORD_BYTES = 16384
+# A control's name as the mixer lists it: one short line.  A quote would end
+# the name inside the identifier amixer is given and start another field of
+# it, such as the number of a different control.
+MIXER_NAME = re.compile(r"[^'\x00-\x1f\x7f]{1,64}")
+MIXER_CARD = re.compile(r"[0-9]{1,3}")
+MIXER_VALUES = re.compile(r"(?:on|off)(?:,(?:on|off)){0,15}")
+
+
+def restorable_switch(card, name, values):
+    """Whether this is a switch as the record of switches to put back may hold it.
+
+    Asked before one is turned off as well as when the record is read: a
+    switch that the record could not give back stays as it is.
+    """
+    return (isinstance(name, str) and bool(MIXER_NAME.fullmatch(name))
+            and bool(MIC_PROCESSING_PATTERN.search(name)) and not MIC_PROCESSING_NOT_CAPTURE.search(name)
+            and name.lower().endswith("switch")
+            and isinstance(values, str) and bool(MIXER_VALUES.fullmatch(values))
+            and bool(MIXER_CARD.fullmatch(str(card))))
 
 
 def source_alsa_card(mic_name):
@@ -2254,7 +3066,7 @@ def source_alsa_card(mic_name):
 
 def mixer_switch_values(card, name):
     """A boolean mixer control's values as amixer prints them ("on,on"), or None."""
-    if "'" in name:
+    if not MIXER_NAME.fullmatch(name):
         return None
     try:
         shown = run(["amixer", "-c", card, "cget", f"name='{name}'"],
@@ -2306,9 +3118,17 @@ def set_mixer_switch(card, name, values):
 
 
 def process_is_alive(pid):
+    """Whether the run that wrote a record is still there.
+
+    Only for a number that names one process.  Zero and the negative ones name
+    groups, and with the first process they are always there: a record that
+    held one would belong to a run that never ends, and never be put right.
+    """
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
+        return False
     try:
-        os.kill(int(pid), 0)
-    except (OSError, ValueError, TypeError):
+        os.kill(pid, 0)
+    except (OSError, OverflowError):
         return False
     return True
 
@@ -2321,15 +3141,34 @@ def restore_microphone_processing(*, own=False):
     is still alive belongs to that run.
     """
     try:
-        state = json.loads(MIC_PROCESSING_STATE.read_text())
+        state = parse_json(read_text_bounded(MIC_PROCESSING_STATE, MIC_PROCESSING_RECORD_BYTES) or "{}")
     except (OSError, ValueError):
         return []
-    if not own and process_is_alive(state.get("pid")):
+    if not isinstance(state, dict) or not state or (not own and process_is_alive(state.get("pid"))):
         return []
+    switches = state.get("switches")
+    if not isinstance(switches, list) or not switches:
+        return []
+    mic = state.get("microphone")
+    card = source_alsa_card(mic) if mic else None
     restored = []
-    for item in state.get("switches") or []:
-        if set_mixer_switch(item.get("card"), item.get("name"), item.get("values", "on")):
+    for item in switches:
+        if not isinstance(item, dict):
+            continue
+        name, values = item.get("name"), item.get("values")
+        # Held to what this helper writes, the name first: only a name the
+        # mixer could have listed is looked at any further, or given to amixer.
+        if not restorable_switch(item.get("card"), name, values):
+            continue
+        # Card numbers can be reassigned after unplugging a USB microphone.
+        if mic and card is None:
+            continue
+        if set_mixer_switch(card or str(item["card"]), name, values):
             restored.append(item.get("name"))
+    if len(restored) < len(switches):
+        if own:
+            raise ValueError("Some input processing switches could not be restored. Reconnect the mic and reopen the panel.")
+        return restored
     try:
         MIC_PROCESSING_STATE.unlink()
     except OSError:
@@ -2344,14 +3183,24 @@ def microphone_processing_bypassed(mic_name):
     if not switches:
         yield []
         return
+    if MIC_PROCESSING_STATE.exists():
+        raise ValueError("A previous microphone still needs its settings restored. Reconnect it and reopen the panel.")
+    record = json.dumps({"pid": os.getpid(), "microphone": mic_name, "switches": switches})
+    if (len(record.encode()) > MIC_PROCESSING_RECORD_BYTES
+            or not all(restorable_switch(item["card"], item["name"], item["values"]) for item in switches)):
+        # Turned off now, the record could not put it back.
+        raise ValueError("Microphone processing is still active. Disable automatic gain or noise suppression and retry.")
     MIC_PROCESSING_STATE.parent.mkdir(parents=True, exist_ok=True)
-    MIC_PROCESSING_STATE.write_text(json.dumps({"pid": os.getpid(), "switches": switches}))
+    write_atomic(MIC_PROCESSING_STATE, record)
     try:
         turned_off = [
             item for item in switches
             if set_mixer_switch(item["card"], item["name"],
                                 ",".join("off" for _ in item["values"].split(",")))
         ]
+        if len(turned_off) != len(switches):
+            raise ValueError("Microphone processing is still active. Disable automatic gain or noise suppression and retry.")
+        measurement_progress("Temporarily disabled microphone processing · checking levels…")
         # The firmware pipeline takes a moment to settle on the new setting.
         time.sleep(0.3)
         yield turned_off
@@ -2375,7 +3224,8 @@ def microphone_linearity(sink_name, mic_name, channel, bypass=False):
 
     def measure():
         try:
-            search = find_measurement_level(sink_name, mic_name, channel, channels)
+            with speakers_at_base([sink_name]):
+                search = find_measurement_level(sink_name, mic_name, channel, channels)
         except ValueError as error:
             return {"error": str(error)}
         warnings, guidance = level_search_advice(search)
@@ -2428,7 +3278,146 @@ class NoSignal(ValueError):
 # source volume onto the codec's boost and capture controls where it has them.
 MIC_GAIN_STEP_DB = 12
 MIC_GAIN_STEPS = 3
+MIC_GAIN_RAISE_MINIMUM_DB = 3
+# How close to its aim the input gain is set.  What is left over, the sweep
+# level makes up for, so this is also how far apart two measurements of the
+# same machine can end up in how loud they play: a sweep 3 dB louder measured
+# 3.6 dB more bass distortion on a Slimbook and halved its bass lift.
+MIC_GAIN_AIM_TOLERANCE_DB = 1.5
+# Aimed this far under the search's own target, so that what the tolerance
+# leaves never asks the sweep to play quieter than usual: the search then
+# takes the usual level itself.
+MIC_GAIN_AIM_UNDER_DB = 1.0
+# Probes spent on it at most; the level search takes it from wherever that is.
+MIC_GAIN_AIM_PROBES = 6
+# A peak that moves by less than this share of a gain step, twice in a row,
+# is not the microphone's to move: its control does nothing.  Once is a knock
+# or a key in the earlier probe, which made it read louder than it was.
+MIC_GAIN_FOLLOWS_MINIMUM = 0.25
+# How often the gain is raised again after a level search that ended with the
+# speakers playing louder than usual.
+MIC_GAIN_AFTER_SEARCH_STEPS = 2
 MIC_GAIN_STATE = DATA / "microphone-volume-restore.json"
+# A device pulled out during a measurement comes back at the level the
+# measurement left it at, which for speakers is their loudest.  What could not
+# be given back is written here, by device, and given back when the device is
+# there at a later start of the helper; after a week it is forgotten.
+OWED_VOLUME_STATE = DATA / "volume-restore-owed.json"
+OWED_VOLUME_SECONDS = 7 * 86400
+OWED_VOLUME_COMMANDS = {"sinks": "set-sink-volume", "sources": "set-source-volume"}
+
+
+def owed_volumes():
+    """Levels still to give back, read with the suspicion every record here is read with."""
+    try:
+        state = json.loads(read_text_bounded(OWED_VOLUME_STATE, 16384, missing_ok=True) or "null")
+    except (OSError, ValueError, RecursionError):
+        state = None
+    owed = {}
+    for kind in OWED_VOLUME_COMMANDS:
+        entries = state.get(kind) if isinstance(state, dict) else None
+        for name, entry in (entries.items() if isinstance(entries, dict) else ()):
+            values = entry.get("values") if isinstance(entry, dict) else None
+            since = entry.get("since") if isinstance(entry, dict) else None
+            left = entry.get("left") if isinstance(entry, dict) else None
+            # The bounds come first: no sum is taken of a number that is not a time.
+            if (isinstance(name, str) and SINK_NAME_PATTERN.fullmatch(name) and _raw_volumes(values)
+                    and (kind == "sinks" or all(value > 0 for value in values))
+                    and isinstance(since, (int, float)) and not isinstance(since, bool)
+                    and 0 < since < 1e11 and 0 <= time.time() - since < OWED_VOLUME_SECONDS):
+                owed.setdefault(kind, {})[name] = {"values": values, "since": since}
+                if _raw_volumes([left]) and left > 0:
+                    owed[kind][name]["left"] = left
+    return owed
+
+
+def write_owed_volumes(owed):
+    if any(owed.values()):
+        secure_directory(DATA)
+        write_atomic(OWED_VOLUME_STATE, json.dumps(owed) + "\n")
+    else:
+        with contextlib.suppress(OSError):
+            OWED_VOLUME_STATE.unlink()
+
+
+# The record is held for a read and a write, which take a few milliseconds.
+OWED_LOCK_SECONDS = 2.0
+
+
+@contextlib.contextmanager
+def owed_volumes_locked():
+    """One helper at a time reads the record and writes it back.
+
+    A status poll that gives one device its volume back would otherwise write
+    its older view over what a measurement, ending at that moment, added.
+    Held for the read and the write only, never while the sound server is asked.
+    """
+    descriptor, held = None, False
+    with contextlib.suppress(OSError):
+        secure_directory(DATA)
+        descriptor = os.open(DATA, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        # Not waited for without end: whoever keeps it must not stop every
+        # start of the helper.  Without it this goes on as it does when the
+        # folder cannot be opened, and says so: a level newly owed is written
+        # down all the same, an older view of the record is not written back.
+        deadline = time.monotonic() + OWED_LOCK_SECONDS
+        while True:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held = True
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.01)
+    try:
+        yield held
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def owe_volume(kind, name, values, left=None):
+    """Write down a level that could not be given back, and where the measurement left the device."""
+    with owed_volumes_locked():
+        owed = owed_volumes()
+        owed.setdefault(kind, {})[name] = {"values": list(values), "since": time.time(),
+                                           **({"left": left} if left else {})}
+        write_owed_volumes(owed)
+
+
+def restore_owed_volumes():
+    """Give back the level of a device that was not there when its measurement ended."""
+    settled = []
+    for kind, entries in owed_volumes().items():
+        try:
+            listed = pactl_json(kind)
+        except (subprocess.CalledProcessError, ValueError, OSError):
+            continue
+        for name, entry in entries.items():
+            current = sink_volume_values(listed, name)
+            if current is None:
+                continue                                    # still out
+            # Where the measurement left it: speakers at their base.  Found
+            # anywhere else, it was turned by hand since, and that is newer.
+            left, step = (sink_base_volume(listed, name), VOLUME_STEP_DB) if kind == "sinks" \
+                else (entry.get("left"), MIC_GAIN_RAISE_MINIMUM_DB)
+            if left is None or volume_near(current, left, step):
+                if run(["pactl", OWED_VOLUME_COMMANDS[kind], name, *map(str, entry["values"])],
+                       check=False, capture=True).returncode != 0:
+                    continue                                # not just now: still owed
+            settled.append((kind, name, entry["since"]))
+    with owed_volumes_locked() as held:
+        if not held:
+            # Still written down, and looked at again by the next status.
+            return
+        owed = owed_volumes()
+        for kind, name, since in settled:
+            if owed.get(kind, {}).get(name, {}).get("since") == since:
+                del owed[kind][name]
+        if settled or not any(owed.values()):
+            # Not rewritten while nothing changed.
+            write_owed_volumes({kind: entries for kind, entries in owed.items() if entries})
 HOT_MICROPHONE_STATUSES = ("background-too-loud", "clipping-at-minimum-level", "limited-by-minimum-level")
 # Lowered for a loud background, the room still has to prove it was the
 # microphone: the probe must then stand this far above what is left.
@@ -2456,8 +3445,46 @@ def source_volume_values(mic_name):
     return None
 
 
-def restore_microphone_volume(*, own=False):
-    """Put a microphone's input level back after a measurement lowered it.
+def device_base_volume(items, name):
+    """The volume at which this device's hardware adds no gain, as a raw integer.
+
+    PipeWire calls the top of a device's range 100% and 0 dB, whatever
+    amplification that is: +16 dB on one USB microphone, +42 dB on a laptop's
+    own.  Its base volume is where the hardware itself stands at 0 dB, which
+    is the same starting point on every machine.  Without one, 100% is all
+    there is.
+    """
+    item = next((item for item in items if item.get("name") == name), None) or {}
+    base = item.get("base_volume")
+    value = base.get("value") if isinstance(base, dict) else None
+    if isinstance(value, int) and not isinstance(value, bool) and 0 < value < BASE_VOLUME:
+        return value
+    return BASE_VOLUME
+
+
+def source_listed(mic_name):
+    """False only when the sound server answers and does not have this source."""
+    try:
+        return any(item.get("name") == mic_name for item in pactl_json("sources"))
+    except (subprocess.CalledProcessError, ValueError, OSError):
+        return True
+
+
+def source_base_volume(mic_name):
+    try:
+        return device_base_volume(pactl_json("sources"), mic_name)
+    except (subprocess.CalledProcessError, ValueError, OSError):
+        return BASE_VOLUME
+
+
+def volume_near(values, wanted, decibels):
+    """Whether a device stands at a volume, give or take the step its hardware can make."""
+    return bool(values) and all(
+        value > 0 and abs(60.0 * math.log10(value / wanted)) <= decibels for value in values)
+
+
+def restore_microphone_volume(*, own=False, left=None):
+    """Put a microphone's input level back after a measurement changed it.
 
     The record is written before the level is touched, so a run that was
     killed outright is repaired when this helper next starts.  A record whose
@@ -2478,6 +3505,8 @@ def restore_microphone_volume(*, own=False):
                     for value in values)):
         done = run(["pactl", "set-source-volume", name] + [str(value) for value in values],
                    check=False, capture=True).returncode == 0
+        if not done:
+            owe_volume("sources", name, values, left)
     try:
         MIC_GAIN_STATE.unlink()
     except OSError:
@@ -2491,21 +3520,73 @@ class MicrophoneGain:
     def __init__(self, mic_name):
         self.mic_name = mic_name
         self.lowered_db = 0
+        self.raised_db = 0
+        self.headroom_db = 0
+        self._base = BASE_VOLUME
+        self._channels = 0
         self.reasons = []
         self._recorded = False
+        self.present_at_start = False
+
+    def _remember(self, values):
+        if not values or not SINK_NAME_PATTERN.fullmatch(str(self.mic_name)):
+            return False
+        secure_directory(DATA)
+        write_atomic(MIC_GAIN_STATE, json.dumps(
+            {"pid": os.getpid(), "microphone": self.mic_name, "values": values}) + "\n")
+        self._recorded = True
+        return True
+
+    @property
+    def gain_db(self):
+        """What the input adds to its hardware's own 0 dB."""
+        return self.raised_db - self.lowered_db
+
+    def start_from_base(self):
+        """Start every measurement with the hardware at 0 dB, whatever the input was left at.
+
+        The gain is then set for this microphone, so the result does not
+        depend on where the last run or the user left it.
+        """
+        values = source_volume_values(self.mic_name)
+        if not values:
+            return
+        self.present_at_start = True
+        self._base = source_base_volume(self.mic_name)
+        self._channels = len(values)
+        self.headroom_db = int(60.0 * math.log10(BASE_VOLUME / self._base) + 0.01)
+        if all(value == self._base for value in values):
+            return
+        if not self._remember(values):
+            return
+        run(["pactl", "set-source-volume", self.mic_name, *(str(self._base) for _ in values)],
+            check=False, capture=True)
+        time.sleep(0.4)
+        if not volume_near(source_volume_values(self.mic_name), self._base, MIC_GAIN_RAISE_MINIMUM_DB):
+            # A level that cannot be moved is always the same one, which is
+            # what the base is for.  The speakers then do all the adjusting.
+            self.headroom_db = 0
+
+    def raise_by(self, decibels):
+        """Add input gain, or take some of it back, between the base and the most this microphone has."""
+        step = max(-self.raised_db, min(int(decibels), self.headroom_db - self.raised_db))
+        if step == 0 or (not self._recorded and not self._remember(source_volume_values(self.mic_name))):
+            return False
+        total = self.raised_db + step
+        value = BASE_VOLUME if total >= self.headroom_db else round(self._base * 10 ** (total / 60.0))
+        if run(["pactl", "set-source-volume", self.mic_name, *([str(value)] * self._channels)],
+               check=False, capture=True).returncode != 0:
+            return False
+        self.raised_db = total
+        time.sleep(0.4)
+        return True
 
     def lower(self, reason):
         """Take the input level down one step; False when it cannot or should not."""
         if self.lowered_db >= MIC_GAIN_STEP_DB * MIC_GAIN_STEPS:
             return False
-        if not self._recorded:
-            values = source_volume_values(self.mic_name)
-            if values is None or not SINK_NAME_PATTERN.fullmatch(str(self.mic_name)):
-                return False
-            secure_directory(DATA)
-            write_atomic(MIC_GAIN_STATE, json.dumps(
-                {"pid": os.getpid(), "microphone": self.mic_name, "values": values}) + "\n")
-            self._recorded = True
+        if not self._recorded and not self._remember(source_volume_values(self.mic_name)):
+            return False
         lowered = run(["pactl", "set-source-volume", self.mic_name, f"-{MIC_GAIN_STEP_DB}dB"],
                       check=False, capture=True)
         if lowered.returncode != 0:
@@ -2518,17 +3599,254 @@ class MicrophoneGain:
 
     def restore(self):
         if self._recorded:
-            restore_microphone_volume(own=True)
+            # Where this measurement leaves the input, should it be gone by now.
+            left = min(BASE_VOLUME, round(self._base * 10 ** (self.gain_db / 60.0)))
+            restore_microphone_volume(own=True, left=left)
             self._recorded = False
+
+
+MICROPHONE_DISCONNECTED = "The microphone was disconnected during the measurement. Connect it and measure again."
+SPEAKERS_DISCONNECTED = "The speakers were disconnected during the measurement. Connect them and measure again."
 
 
 @contextlib.contextmanager
 def microphone_gain_managed(mic_name):
     gain = MicrophoneGain(mic_name)
     try:
-        yield gain
+        gain.start_from_base()
+        try:
+            yield gain
+        except ValueError:
+            # What it recorded after that is silence, which reads as a dozen other faults.
+            if gain.present_at_start and not source_listed(mic_name):
+                raise ValueError(MICROPHONE_DISCONNECTED) from None
+            raise
+        if gain.present_at_start and not source_listed(mic_name):
+            raise ValueError(MICROPHONE_DISCONNECTED)
     finally:
         gain.restore()
+
+
+# PulseAudio's 100 percent: 0 dB, no gain and no attenuation in software.
+BASE_VOLUME = 65536
+SPEAKER_VOLUME_STATE = DATA / "speaker-volume-restore.json"
+
+
+# What a volume control may be off by and still count as untouched.
+VOLUME_STEP_DB = 1.0
+# An output that amplifies above its own 0 dB starts there instead of at 100%.
+# More than this is a table that cannot be right for a speaker.
+SPEAKER_AMPLIFICATION_LIMIT_DB = 12.0
+
+
+def sink_base_volume(items, name):
+    """The speakers' own 0 dB, which is 100% unless the hardware goes above it."""
+    return max(device_base_volume(items, name),
+               round(BASE_VOLUME * 10 ** (-SPEAKER_AMPLIFICATION_LIMIT_DB / 60.0)))
+
+
+def sink_volume_values(items, name):
+    """The sink's per-channel volume as raw integers, or None."""
+    item = next((item for item in items if item.get("name") == name), None)
+    volume = (item or {}).get("volume")
+    values = [entry.get("value") for entry in volume.values() if isinstance(entry, dict)] \
+        if isinstance(volume, dict) else []
+    return values if _raw_volumes(values) else None
+
+
+def _raw_volumes(values):
+    return bool(isinstance(values, list) and values and all(
+        isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 262144 for value in values))
+
+
+def set_sink_volume(name, values):
+    return run(["pactl", "set-sink-volume", name, *map(str, values)],
+               check=False, capture=True).returncode == 0
+
+
+def restore_speaker_volume(*, own=False):
+    """Put the speaker volumes back after a measurement, or after one that was killed."""
+    try:
+        state = json.loads(read_text_bounded(SPEAKER_VOLUME_STATE, 4096, missing_ok=True) or "null")
+    except (OSError, ValueError, RecursionError):
+        state = None
+    if not isinstance(state, dict) or (not own and process_is_alive(state.get("pid"))):
+        return False
+    done = True
+    try:
+        sinks = pactl_json("sinks")
+    except (subprocess.CalledProcessError, ValueError, OSError):
+        sinks = []
+    saved = state.get("sinks")
+    for name, values in (saved.items() if isinstance(saved, dict) else ()):
+        if not SINK_NAME_PATTERN.fullmatch(name) or not _raw_volumes(values):
+            continue
+        current = sink_volume_values(sinks, name)
+        # Turned by hand in the meantime: that choice is newer than the record.
+        if current is not None and not volume_near(current, sink_base_volume(sinks, name), VOLUME_STEP_DB):
+            continue
+        if not set_sink_volume(name, values):
+            # Pulled out, or the sound server is not answering just now.
+            done = False
+            owe_volume("sinks", name, values)
+    with contextlib.suppress(OSError):
+        SPEAKER_VOLUME_STATE.unlink()
+    return done
+
+
+# The outputs this process is holding at their base right now.
+_HELD_AT_BASE = set()
+
+
+@contextlib.contextmanager
+def speakers_at_base(sink_names):
+    """Measure at 0 dB with the channels level, then give the user's volume back.
+
+    A result measured at whatever the volume happened to be cannot be compared
+    with the next one, nor with another machine's.  A muted output, or one at
+    zero, is refused rather than opened up: that silence was asked for.
+    """
+    names = list(dict.fromkeys(name for name in sink_names if name))
+    if _HELD_AT_BASE.issuperset(names):
+        # A check wraps its own measurement.  The volume is the outer one's to
+        # hold and to give back: set again on an output that lands a step off
+        # its base, the inner one wrote its record over the user's own volume.
+        yield
+        return
+
+    def standing():
+        """The sinks as they are, and the volumes among them that are not at their base."""
+        try:
+            sinks = pactl_json("sinks")
+        except (subprocess.CalledProcessError, ValueError, OSError):
+            sinks = []
+        changed = {}
+        for name in names:
+            item = next((item for item in sinks if item.get("name") == name), None)
+            reason = silenced_reason(item)
+            if reason:
+                raise DeviceSilenced(
+                    f"The speaker output {short_label(label(item))} {reason} in the sound settings, "
+                    "so nothing was played. Unmute it or raise its volume, then measure again.")
+            values = sink_volume_values(sinks, checked_sink_name(name))
+            if values is None:
+                raise ValueError("Cannot read the speaker volume, so nothing was played. Check the output and retry.")
+            if not volume_near(values, sink_base_volume(sinks, name), 0.1):
+                changed[name] = values
+        return sinks, changed
+
+    sinks, changed = standing()
+    if changed:
+        # Before the volume goes up, not after it: music that is playing, or
+        # headphones that are in, would get the full volume for as long as it
+        # takes to notice them.  Whichever of the outputs is turned down, the
+        # sound is heard at the real one.
+        for name in names:
+            refuse_headphone_port(next((item for item in sinks if item.get("name") == name), {}))
+        load_dsp()
+        refuse_playing_speakers([name for name in names if is_physical_sink(name)])
+        # That took a second.  What was turned meanwhile is the user's own.
+        sinks, changed = standing()
+
+    def at_base():
+        try:
+            now = pactl_json("sinks")
+        except (subprocess.CalledProcessError, ValueError, OSError):
+            return False
+        return all(volume_near(sink_volume_values(now, name), sink_base_volume(sinks, name), VOLUME_STEP_DB)
+                   for name in names)
+
+    def pulled_out():
+        try:
+            present = {item.get("name") for item in pactl_json("sinks")}
+        except (subprocess.CalledProcessError, ValueError, OSError):
+            return False
+        return any(name not in present for name in names)
+
+    held = set(names) - _HELD_AT_BASE
+    try:
+        if changed:
+            secure_directory(DATA)
+            write_atomic(SPEAKER_VOLUME_STATE, json.dumps({"pid": os.getpid(), "sinks": changed}) + "\n")
+            measurement_progress("Setting the speakers to their base volume…")
+            for name, values in changed.items():
+                set_sink_volume(name, [sink_base_volume(sinks, name)] * len(values))
+            time.sleep(0.3)
+            if not at_base():
+                raise ValueError("Could not set the speakers to their base volume. Check the output and retry.")
+        _HELD_AT_BASE.update(held)
+        try:
+            yield
+        except ValueError:
+            # Whatever the measurement made of the silence, this is why.
+            if pulled_out():
+                raise ValueError(SPEAKERS_DISCONNECTED) from None
+            raise
+        if not at_base():
+            if pulled_out():
+                raise ValueError(SPEAKERS_DISCONNECTED)
+            raise ValueError("The speaker volume changed during the measurement. Leave it alone and measure again.")
+    finally:
+        _HELD_AT_BASE.difference_update(held)
+        if changed:
+            restore_speaker_volume(own=True)
+
+
+PLAYBACK_TOLERANCE_DB = 1.0
+
+
+@contextlib.contextmanager
+def playback_level_checked(sink_name, level_dbfs):
+    """Test the volume with the probe itself: what arrives must be what was asked for.
+
+    Reads the output's own monitor while the probe plays.  An application
+    volume, a boost or another sound shows up here, before the long sweeps.
+    When the monitor cannot be read, or a smart filter sits in front of the
+    speakers and shapes the sound on purpose, there is nothing to compare.
+    """
+    recording = DATA / "playback-level-check.wav"
+    try:
+        sinks = pactl_json("sinks")
+    except (subprocess.CalledProcessError, ValueError, OSError):
+        sinks = []
+    item = next((item for item in sinks if item.get("name") == sink_name), None)
+    if item is None or channel_count(item) != 2 or str(item.get("index")) in linked_smart_filters(sinks):
+        yield
+        return
+    try:
+        monitor = subprocess.Popen([
+            "pw-record", *PLAIN_MONITOR_STREAM, f"--target={checked_sink_name(sink_name)}",
+            f"--rate={RATE}", "--channels=2", "--format=s16", str(recording)],
+            preexec_fn=die_with_parent, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        yield
+        return
+    try:
+        try:
+            yield
+        finally:
+            stop_recorder(monitor)
+        try:
+            peak = float(np.max(np.abs(read_pcm16_wave_channels(recording, RATE))))
+        except (OSError, ValueError, EOFError):
+            return
+    finally:
+        with contextlib.suppress(OSError):
+            recording.unlink()
+    if peak <= 1e-4:
+        return
+    difference = 20.0 * math.log10(peak) - level_dbfs
+    # Most monitors carry the sound before the output's own volume, some after
+    # it.  Below 100%, at the 0 dB of speakers that amplify, either is right.
+    standing = sink_volume_values(sinks, sink_name) or [BASE_VOLUME]
+    own_volume = 60.0 * math.log10(max(1, min(standing)) / BASE_VOLUME)
+    if min(abs(difference), abs(difference - own_volume)) > PLAYBACK_TOLERANCE_DB:
+        difference = min(difference, difference - own_volume, key=abs)
+        raise ValueError(
+            f"The test sound reached the speakers {abs(difference):.1f} dB too "
+            f"{'loud' if difference > 0 else 'quiet'}, so nothing was measured. "
+            "Close other audio apps and measure again.")
 
 
 def hot_microphone_reason(search, default_level):
@@ -2571,7 +3889,7 @@ def speakers_output_levels(sink_name):
     recording = DATA / "speaker-output-check.wav"
     try:
         recorder = subprocess.Popen([
-            "pw-record", f"--target={checked_sink_name(sink_name)}", "-P", "stream.capture.sink=true",
+            "pw-record", *PLAIN_MONITOR_STREAM, f"--target={checked_sink_name(sink_name)}",
             f"--rate={RATE}", "--channels=2", "--format=s16", str(recording)],
             preexec_fn=die_with_parent, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -2603,7 +3921,13 @@ def speakers_output_levels(sink_name):
 
 
 def refuse_playing_speakers(sink_names):
-    """Stop before the first probe when the speakers are already playing something."""
+    """Stop before the first probe when the speakers are already playing something.
+
+    Asked twice in a measurement that changes the volume: before the volume
+    goes up, and again before the first probe.  An output whose monitor
+    follows its volume hides quiet music at a low volume the first time, and
+    music can start in between.
+    """
     for name in dict.fromkeys(name for name in sink_names if name):
         levels = speakers_output_levels(name)
         if not levels:
@@ -2617,6 +3941,11 @@ def refuse_playing_speakers(sink_names):
                 # Open is all that can be said of a stream: one that is paused
                 # without being corked looks the same as one that plays.
                 + (" Audio streams open right now: " + ", ".join(playing) + "." if playing else ""))
+
+
+def measurement_progress(message):
+    if "--progress" in sys.argv:
+        print("progress " + message, file=sys.stderr, flush=True)
 
 
 def find_measurement_level(sink_name, mic_name, channel, channels, level_sink=None, gain=None):
@@ -2634,10 +3963,11 @@ def find_measurement_level(sink_name, mic_name, channel, channels, level_sink=No
         spec = SweepSpec(level_dbfs=level_dbfs, **LEVEL_PROBE_SPEC)
         program, _ = build_measurement_signal(spec)
         write_pcm16_wave(probe_program, program, RATE)
-        record_while_playing(
-            sink_name, mic_name, channels, probe_program, probe_recording,
-            LEVEL_PROBE_LEAD_SECONDS, LEVEL_PROBE_TAIL_SECONDS,
-        )
+        with playback_level_checked(sink_name, level_dbfs):
+            record_while_playing(
+                sink_name, mic_name, channels, probe_program, probe_recording,
+                LEVEL_PROBE_LEAD_SECONDS, LEVEL_PROBE_TAIL_SECONDS, level_sink=level_sink,
+            )
         captures = read_pcm16_wave_channels(probe_recording, RATE)
         if channel != "all":
             if channel < 0 or channel >= captures.shape[1]:
@@ -2645,38 +3975,72 @@ def find_measurement_level(sink_name, mic_name, channel, channels, level_sink=No
                     f"Microphone has {captures.shape[1]} channel(s), not channel {channel + 1}."
                 )
             captures = captures[:, [channel]]
-        return analyse_level_probe(captures, RATE)
+        probe = analyse_level_probe(captures, RATE)
+        measurement_progress(f"Setting microphone level · probe peak {probe['peak_dbfs']:.1f} dBFS")
+        return probe
+
+    # The last probe that set the microphone's gain is the search's first one.
+    played = []
 
     def run_search():
         found = search_measurement_level(
-            run_probe,
+            lambda level: played.pop() if played else run_probe(level),
             start_level_dbfs=default_level + LEVEL_SEARCH_START_OFFSET_DB,
             bounds=(
                 default_level + LEVEL_SEARCH_BOUNDS_DB[0],
                 default_level + LEVEL_SEARCH_BOUNDS_DB[1],
             ),
             attempts=LEVEL_SEARCH_ATTEMPTS,
+            usual_level_dbfs=default_level,
         )
         found["default_level_dbfs"] = default_level
         return found
 
+    start_level = default_level + LEVEL_SEARCH_START_OFFSET_DB
+    if gain is not None:
+        heard = raise_microphone_first(gain, run_probe, start_level)
+        if heard is not None:
+            played.append(heard)
     search = run_search()
+    for _ in range(MIC_GAIN_AFTER_SEARCH_STEPS):
+        # The speakers only play louder than usual for a microphone that has
+        # no gain left.  One that has, and still ended up there, was read too
+        # loud while its gain was set: somebody typing is enough.
+        last = (search.get("attempts") or [{}])[-1]
+        if (gain is None or not gain.headroom_db or search["status"] in LEVEL_SEARCH_ABORT_STATUSES
+                or search["selected_level_dbfs"] - default_level < MIC_GAIN_AIM_TOLERANCE_DB
+                or last.get("clipped_samples") or "peak_dbfs" not in last
+                or search.get("target_peak_dbfs") is None):
+            break
+        # What the recording is short of at the usual level.
+        short = (search["target_peak_dbfs"] - MIC_GAIN_AIM_UNDER_DB
+                 - (last["peak_dbfs"] + default_level - last["level_dbfs"]))
+        if short < MIC_GAIN_AIM_TOLERANCE_DB or not gain.raise_by(round(short)):
+            break
+        measurement_progress(f"Setting microphone gain · {gain.gain_db:+d} dB")
+        search = run_search()
     first = search
     while gain is not None:
         reason = hot_microphone_reason(search, default_level)
         if reason is None or not gain.lower(reason):
             break
         search = run_search()
+    if gain is not None and gain.headroom_db:
+        search["microphone_gain_db"] = gain.gain_db
+        search["microphone_gain_at_maximum"] = not gain.lowered_db and gain.raised_db >= gain.headroom_db
     if gain is not None and gain.lowered_db:
-        search["microphone_gain_db"] = -gain.lowered_db
+        search["microphone_gain_db"] = gain.gain_db
         search["microphone_gain_reasons"] = list(gain.reasons)
         best = max((float(item.get("prominence_db", 0.0)) for item in search.get("attempts") or [{}]),
                    default=0.0)
-        if (first["status"] == "background-too-loud" and search["status"] not in LEVEL_SEARCH_ABORT_STATUSES
-                and best < MIC_GAIN_MINIMUM_PROMINENCE_DB):
+        if first["status"] == "background-too-loud" and (
+                search["status"] == "no-signal"
+                or search["status"] not in LEVEL_SEARCH_ABORT_STATUSES and best < MIC_GAIN_MINIMUM_PROMINENCE_DB):
             # Turning the microphone down quietens any room on paper.  If the
-            # probe still barely stands out, it was the room after all.
-            search = dict(first, microphone_gain_db=-gain.lowered_db)
+            # probe still barely stands out, or is lost altogether, it was the
+            # room after all: not a speaker to unmute, or another microphone
+            # to try.
+            search = dict(first, microphone_gain_db=gain.gain_db)
     if search["status"] in LEVEL_SEARCH_ABORT_STATUSES:
         warnings, guidance = level_search_advice(search)
         playing = playing_applications()
@@ -2692,11 +4056,68 @@ def find_measurement_level(sink_name, mic_name, channel, channels, level_sink=No
     search["linearity"] = level_linearity(
         search["attempts"] + ([search["linearity_probe"]] if extra_level is not None else [])
     )
+    if gain is not None and nonlinear_probe(search):
+        confirm_weak_probe(search, run_probe)
     search["microphone_processing"] = (
         microphone_processing_switches(mic_name)
         if (search["linearity"] or {}).get("verdict") in ("compressed", "expanded") else []
     )
     return search
+
+
+def raise_microphone_first(gain, run_probe, quiet_level):
+    """Set the input gain on quiet probes, before any louder one is played.
+
+    Aimed so that a sweep at the usual level lands on the search's target:
+    the speakers then only have to play louder than usual for a microphone
+    whose own gain is not enough, and every measurement of a machine plays at
+    about the same level.  What a control says it adds is not always what it
+    adds (one USB microphone moved 32 dB for 16), so the result is listened
+    to.  Returns the last probe when the gain has not moved since.
+
+    Aimed with the peak the level search steers on.  The end of a sweep stands
+    some 13 dB above the rest of it in the recording, and whether those blocks
+    count as tone turns on a decibel of crest factor: aimed at the tonal peak,
+    the gain came out 13 dB apart from one run to the next, and a check then
+    played its sweeps 11 dB quieter than the check it was compared with.
+    """
+    if not gain.headroom_db:
+        return None
+    policy = LevelSearchPolicy()
+    target = policy.target_peak_dbfs + LEVEL_SEARCH_START_OFFSET_DB - MIC_GAIN_AIM_UNDER_DB
+    earlier, ignored = None, 0
+    for _ in range(MIC_GAIN_AIM_PROBES):
+        probe = run_probe(quiet_level)
+        too_loud = probe["clipped_samples"] or probe["background_rms_dbfs"] > policy.maximum_background_dbfs
+        if too_loud:
+            missing = -MIC_GAIN_STEP_DB
+        elif probe["prominence_db"] >= policy.minimum_prominence_db:
+            # The louder of the two readings: neither may end above the aim.
+            loudest = probe["peak_dbfs"]
+            if probe.get("tonal_blocks", 1):
+                loudest = max(loudest, probe.get("tonal_peak_dbfs", loudest))
+            missing = target - loudest
+            if earlier and gain.gain_db > earlier[0]:
+                # What a step really did, once two of them have been heard.
+                followed = (loudest - earlier[1]) / (gain.gain_db - earlier[0])
+                ignored = ignored + 1 if followed < MIC_GAIN_FOLLOWS_MINIMUM else 0
+                if ignored >= 2:
+                    return probe
+                # Only a control that adds more than it says is allowed for:
+                # one that seems to add less had a knock in its earlier probe
+                # as often as not, and is simply asked again.
+                missing /= min(4.0, max(1.0, followed))
+            earlier = (gain.gain_db, loudest)
+        else:
+            # Nothing stands out yet: a step up, but not past what is already there.
+            missing = min(MIC_GAIN_STEP_DB, target - probe["peak_dbfs"])
+        if abs(missing) < MIC_GAIN_AIM_TOLERANCE_DB or not gain.raise_by(round(missing)):
+            return None if too_loud else probe
+        measurement_progress(f"Setting microphone gain · {gain.gain_db:+d} dB")
+        if missing < 0:
+            # Taken back once, it is not raised again: up and down has no end.
+            break
+    return None
 
 
 def capture_measurement(sink_name, mic_name, *args, **kwargs):
@@ -2712,7 +4133,8 @@ def capture_measurement(sink_name, mic_name, *args, **kwargs):
     first switch is touched, after a run that was killed.  A microphone with no
     such switch is measured as before, with the linearity check as the net.
     """
-    with microphone_processing_bypassed(mic_name) as suspended:
+    with speakers_at_base([kwargs.get("level_sink"), sink_name]), \
+            microphone_processing_bypassed(mic_name) as suspended:
         measurement = measure_through_sweeps(sink_name, mic_name, *args, **kwargs)
     return note_suspended_processing(measurement, suspended)
 
@@ -2752,12 +4174,55 @@ def measure_through_sweeps(
             sink_name, mic_name, channel, channels, mic_cal_file, level_sink, sweeps, recording, gain)
 
 
+def nonlinear_probe(search):
+    return (search.get("linearity") or {}).get("verdict") in ("compressed", "expanded")
+
+
+def confirm_weak_probe(search, run_probe):
+    """Distinguish a noisy first probe from compression at the chosen level."""
+    # A converged search proposes a level next to the one it last played, so
+    # repeat the nearest clean probe rather than expecting an exact match.
+    clean = [item["level_dbfs"] for item in search["attempts"] if not item["clipped_samples"]]
+    if not clean:
+        return
+    loud = min(clean, key=lambda level: abs(level - search["selected_level_dbfs"]))
+    quiet = loud - 6.0
+    if quiet < search["level_bounds_dbfs"][0]:
+        return
+    measurement_progress("Checking whether the microphone follows the sweep level…")
+    pair = []
+    for level in (quiet, loud):
+        probe = run_probe(level)
+        if probe["clipped_samples"] or probe["background_rms_dbfs"] > LevelSearchPolicy().maximum_background_dbfs:
+            return
+        pair.append(dict(probe, level_dbfs=level))
+    search["confirmation_probes"] = pair
+    result = level_linearity(pair)
+    if result:
+        search["initial_linearity"] = search["linearity"]
+        search["linearity"] = result
+
+
+def check_probe_quality(search):
+    """Reject processing even when the peak happens to be in the desired range."""
+    peak = (search.get("confirmation_probes") or search["attempts"])[-1]["peak_dbfs"]
+    if nonlinear_probe(search):
+        verdict = search["linearity"]["verdict"]
+        raise ValueError(
+            f"Microphone peak {peak:.1f} dBFS. The signal was {verdict}. "
+            "No full sweeps played. Check automatic gain and noise suppression, or lower speaker volume and retry.")
+    change = search.get("microphone_gain_db", 0)
+    verdict = (search.get("linearity") or {}).get("verdict", "unknown")
+    measurement_progress(f"Mic peak {peak:.1f} dBFS · gain {change:+.1f} dB · response {verdict} · playing sweeps…")
+
+
 def _measure_at_found_level(
     sink_name, mic_name, channel, channels, mic_cal_file, level_sink, sweeps, recording, gain
 ):
     level_search = find_measurement_level(
         sink_name, mic_name, channel, channels, level_sink=level_sink, gain=gain
     )
+    check_probe_quality(level_search)
     sweeps = sweeps or DATA / "calibration-sweeps.wav"
     recording = recording or DATA / "measurement.wav"
     calibration = parse_mic_calibration(mic_cal_file)
@@ -2770,7 +4235,8 @@ def _measure_at_found_level(
         program, schedule = build_measurement_signal(measurement_spec)
         write_pcm16_wave(sweeps, program, RATE)
         record_while_playing(
-            sink_name, mic_name, channels, sweeps, recording, RECORD_LEAD_SECONDS, 0.75
+            sink_name, mic_name, channels, sweeps, recording, RECORD_LEAD_SECONDS, 0.75,
+            level_sink=level_sink,
         )
         measurement = analyze_recording(
             recording,
@@ -2802,7 +4268,10 @@ def attach_level_search(measurement, level_search):
         return
     measurement["level_search"] = level_search
     warnings, guidance = level_search_advice(level_search)
-    lowered = -int(level_search.get("microphone_gain_db") or 0)
+    lowered = -(level_search.get("microphone_gain_db") or 0)
+    if level_search.get("microphone_gain_at_maximum") and guidance:
+        guidance = ["The microphone is at its highest gain and the test sound at its loudest. "
+                    "Move the microphone closer to the speakers, then measure again."]
     if lowered > 0:
         attempts = level_search.get("attempts") or [{}]
         # The input level comes down in whole steps, so the loudest sweep can
@@ -2830,7 +4299,7 @@ MICROPHONE_KIND_LABELS = {"internal": "internal mic", "external": "external mic"
 
 def profile_from_measurement(
     sink, mic, channel, voicing, measurement, loudness="protected", bass="normal",
-    channel_trim="off",
+    channel_trim="off", *, persist=True,
 ):
     load_dsp()
     quality = measurement["quality"]
@@ -2877,15 +4346,20 @@ def profile_from_measurement(
             "makeup_gain_db": fit_payload["makeup_db"] if fit_payload else 0,
             "boost_policy": "Cuts are preferred; any boost must be broad, reliable, and improve a held-out repeat.",
             "loudness_policy": "Make-up gain pays back part of the loudness the cuts removed, never more than 6 dB; the -1 dBFS limiter absorbs the peaks.",
-            "bass_policy": "Full bass is a +3 dB low shelf at the measured knee, paid for by input trim like any boost.",
+            "bass_policy": "Fuller bass adds up to 3 dB with reserved headroom. It eases to half of that between -3 dB and full playback volume.",
         },
         "measurement": measurement,
         "quality": quality,
         "fit": fit_payload,
     }
+    if persist:
+        save_proposal(profile)
+    return profile
+
+
+def save_proposal(profile):
     write_atomic(PROPOSAL, json.dumps(profile, indent=2) + "\n")
     archive_measurement(profile)
-    return profile
 
 
 def microphone_kind(profile):
@@ -3021,7 +4495,7 @@ def microphone_comparison():
             raw = None
         if raw:
             try:
-                records[kind] = valid_microphone_record(json.loads(raw))
+                records[kind] = valid_microphone_record(parse_json(raw))
             except ValueError:
                 pass
     records = {kind: record for kind, record in records.items() if record}
@@ -3091,9 +4565,9 @@ def reanalyze_saved_capture(
     """Re-run current analysis and optimization on the last capture, without sound."""
     load_dsp()
     recording = DATA / "measurement.wav"
-    if not PROPOSAL.exists() or not recording.exists():
+    if not PROPOSAL.exists():
         raise SystemExit("No saved capture and proposal are available to reanalyze.")
-    previous = json.loads(read_text_bounded(PROPOSAL) or '')
+    previous = parse_json(read_text_bounded(PROPOSAL) or '')
     sink = previous["speaker"]
     mic = previous["microphone"]
     channel = parse_channel_selection(
@@ -3107,6 +4581,17 @@ def reanalyze_saved_capture(
             "The saved capture was recorded through the correction, so it cannot be "
             "refitted. Calibrate again."
         )
+    if previous_measurement.get("positions"):
+        # The single-position WAV may belong to a completely different device.
+        if channel != mic["channel"]:
+            raise SystemExit("Measure all three positions again to change microphone channel.")
+        return profile_from_measurement(
+            sink, mic, channel, voicing or previous["voicing"], previous_measurement,
+            loudness or previous["loudness"], bass or previous["bass"],
+            channel_trim or previous["channel_trim"],
+        )
+    if not recording.exists():
+        raise SystemExit("No saved capture and proposal are available to reanalyze.")
     saved_level = previous_measurement.get("sweep", {}).get("level_dbfs")
     measurement_spec = SweepSpec(
         level_dbfs=float(saved_level) if saved_level is not None
@@ -3176,9 +4661,84 @@ def channel_for_microphone(channel, mic):
     return 0
 
 
+POSITIONS = ("center", "left", "right")
+
+
+def load_position_state():
+    try:
+        state = parse_json(read_text_bounded(DATA / "positions.json") or "{}")
+    except (OSError, ValueError):
+        return None
+    # A session as measure_position writes it, or none: anything else ends
+    # the session instead of stopping the next position halfway.
+    if (not isinstance(state, dict) or not isinstance(state.get("token"), str)
+            or not isinstance(state.get("settings"), list)
+            or not isinstance(state.get("measurements"), list)
+            or not 1 <= len(state["measurements"]) < len(POSITIONS)
+            or not all(isinstance(item, dict) and "microphone_calibration" in item
+                       and isinstance(item.get("quality"), dict) and item["quality"].get("accepted") is True
+                       and all(isinstance(item.get(key), list) and item[key]
+                               for key in ("frequency_hz", "channels", "level_dbfs", "validation_curves"))
+                       for item in state["measurements"])):
+        return None
+    return state
+
+
+def position_session(token):
+    state = load_position_state()
+    if not token or not state or state.get("token") != token:
+        raise SystemExit("This three-position session has ended. Start again at the center.")
+    return state
+
+
+def measure_position(sink, mic, channel, voicing, mic_cal_file, loudness, bass, channel_trim,
+                     position, token):
+    """Advance exactly one requested position. Only a complete series creates a proposal."""
+    if not is_physical_sink(sink["name"]) or is_internal_microphone(mic["name"]):
+        raise SystemExit("Three positions require a physical speaker and a movable external microphone.")
+    load_dsp()
+    path = DATA / "positions.json"
+    settings = [sink["name"], mic["name"], channel, voicing, mic_cal_file, loudness, bass,
+                channel_trim]
+    if position == "center":
+        if token:
+            raise SystemExit("Start a new center measurement without a session token.")
+        state = {"token": secrets.token_hex(16), "settings": settings, "measurements": []}
+    else:
+        state = position_session(token)
+        if state["settings"] != settings or len(state["measurements"]) != POSITIONS.index(position):
+            raise SystemExit("Keep the same devices and settings. Measure center, left, then right.")
+        if state["measurements"][0]["microphone_calibration"] != parse_mic_calibration(mic_cal_file):
+            raise SystemExit("The microphone calibration changed. Start again at the center.")
+
+    with tempfile.TemporaryDirectory(dir=DATA) as folder, correction_silenced() as silenced:
+        measurement = capture_measurement(sink["name"], mic["name"], channel, mic_cal_file,
+                                          recording=Path(folder) / "position.wav")
+    if not measurement["quality"]["accepted"]:
+        raise SystemExit("Retry the " + position + " position. " + " ".join(measurement["quality"]["failures"]))
+    measurement["measured_through"] = {
+        "sink": sink["name"], "corrected": False,
+        "correction_silenced_during_measurement": bool(silenced),
+    }
+    captures = state["measurements"]
+    captures.append(measurement)
+    if len(captures) < len(POSITIONS):
+        write_atomic(path, json.dumps(state))
+        return {"session": state["token"], "next_position": POSITIONS[len(captures)]}
+    try:
+        combined = combine_position_measurements(captures)
+    except (KeyError, IndexError, TypeError):
+        # Positions saved earlier that are not what this helper wrote.
+        path.unlink(missing_ok=True)
+        raise SystemExit("The earlier positions could not be read. Start again at the center.") from None
+    result = profile_from_measurement(sink, mic, channel, voicing, combined, loudness, bass, channel_trim)
+    path.unlink(missing_ok=True)
+    return result
+
+
 def calibrate_noninteractive(
     sink_name, mic_name, channel, voicing, mic_cal_file=None, loudness="protected",
-    bass="normal", channel_trim="off",
+    bass="normal", channel_trim="off", *, position=None, session=None,
 ):
     sink = next((item for item in physical_sinks() if item["name"] == sink_name), None)
     available = microphones()
@@ -3192,6 +4752,14 @@ def calibrate_noninteractive(
         raise SystemExit("All-channel mode is available only for built-in microphone arrays.")
     if channel != "all" and (channel < 0 or channel >= channels):
         raise SystemExit(f"Microphone channel must be between 1 and {channels}.")
+    if position:
+        try:
+            return measure_position(sink, mic, channel, voicing, mic_cal_file, loudness, bass,
+                                    channel_trim, position, session)
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
+    if session:
+        raise SystemExit("Specify the next microphone position.")
     # A selected microphone that hears nothing is not always a silent room:
     # on machines with several capture devices one of them is often a jack
     # with nothing plugged in.  Rather than failing the whole measurement on
@@ -3280,7 +4848,7 @@ def calibrate_noninteractive(
 def install_proposal():
     if not PROPOSAL.exists():
         raise SystemExit("No measured proposal is available.")
-    profile = json.loads(read_text_bounded(PROPOSAL) or '')
+    profile = parse_json(read_text_bounded(PROPOSAL) or '')
     return install_now(profile)
 
 
@@ -3289,12 +4857,12 @@ def install_now(profile):
         raise SystemExit("This measurement failed its quality checks and cannot be installed.")
     profile["activation"] = install_profile(profile)
     profile["installed"] = True
-    # The tracker follows the profile that is now playing: started when it
-    # asks for compensation, stopped when it does not.
-    if profile.get("loudness_compensation") == "on":
+    # The tracker follows the profile that is now playing, or only keeps the
+    # calibrated output's volume right when that asks for no compensation.
+    if needs_volume_tracker(profile):
         start_loudness_tracker()
     else:
-        stop_loudness_tracker()
+        idle_loudness_tracker()
     return profile
 
 
@@ -3306,17 +4874,30 @@ def install_if_accepted(profile):
     return profile
 
 
+def verification_matches(report, profile):
+    """Relevel keeps the timestamp but changes the filter or its gain."""
+    if not profile or not profile.get("created_at") or report.get("stale"):
+        return False
+    if report.get("profile_created_at") != profile["created_at"]:
+        return False
+    if "profile_bass" not in report:
+        # Older checks recorded the two settings only in the summary.
+        label = report.get("profile_label")
+        return not label or label == profile_summary_of(profile)["label"]
+    return (report["profile_bass"] == profile.get("bass", "normal")
+            and report.get("profile_loudness") == profile.get("loudness", "protected"))
+
+
 def load_verification():
     """The stored verification, marked stale when the profile has moved on."""
     try:
-        report = json.loads(read_text_bounded(VERIFICATION) or '')
+        report = parse_json(read_text_bounded(VERIFICATION) or '')
     except (OSError, ValueError):
         return None
     if not isinstance(report, dict):
         return None
     profile = load_profile(PROFILE)
-    created = profile.get("created_at") if profile else None
-    report["stale"] = report.get("profile_created_at") != created
+    report["stale"] = not verification_matches(report, profile)
     # The panel puts this one in a section heading, which the shell draws.
     report["verdict"] = safe_verdict(report.get("verdict"))
     return report
@@ -3377,6 +4958,7 @@ def level_variants_for(profile):
             safe_boost_floor=fit.get("safe_boost_floor_hz", fit["highpass"]["frequency_hz"]),
             highpass_hz=fit["highpass"]["frequency_hz"], rate_hz=measurement["rate_hz"],
             bass=bass_option, loudness=loudness_option,
+            bass_cap_db=(fit.get("bass_protection") or {}).get("shelf_cap_db", 3.0),
         )[0]
         for bass_option in BASS_OPTIONS for loudness_option in LOUDNESS_OPTIONS
     }
@@ -3418,14 +5000,17 @@ def relevel(bass=None, loudness=None):
     loudness = loudness or profile.get("loudness", "protected")
     if bass not in BASS_LABELS or loudness not in LOUDNESS_LABELS:
         raise SystemExit("Unknown bass or loudness setting.")
+    was_tracking = needs_volume_tracker(profile)
     apply_level_variant(profile, bass, loudness)
     # Heard first; written down after.
     method = activate_profile(profile)
-    # A restart can bring back a tuning that was switched off, which also
-    # unregistered the tracker; a live switch leaves the running one alone.
-    if method != "live" and profile.get("loudness_compensation") == "on":
-        start_loudness_tracker()
     write_atomic(PROFILE, json.dumps(profile, indent=2) + "\n")
+    tracking = needs_volume_tracker(profile)
+    if method != "live" or tracking != was_tracking:
+        if tracking:
+            start_loudness_tracker()
+        else:
+            idle_loudness_tracker()
     proposal = load_profile(PROPOSAL)
     if (proposal and not proposal.get("imported")
             and proposal.get("created_at") == profile.get("created_at")):
@@ -3441,12 +5026,60 @@ def relevel(bass=None, loudness=None):
     }
 
 
-def refine_from_check():
+def fit_at_shelf_fraction(profile, fraction):
+    """Predict the shelf that was audible during a check, keeping the stored fit intact."""
+    fit = profile["fit"]
+    shelf = fit.get("bass_shelf")
+    if fraction == 1 or not shelf or not fit.get("bass_protection"):
+        return fit
+    from calibration_optimizer import _lowshelf_response_db
+    measurement = profile["measurement"]
+    grid = np.asarray(measurement["frequency_hz"], dtype=float)
+
+    def response(gain):
+        return _lowshelf_response_db(grid, shelf["frequency_hz"], shelf["q"],
+                                     gain, measurement["rate_hz"])
+
+    difference = response(shelf["gain_db"] * fraction) - response(shelf["gain_db"])
+    return {**fit, **{key: np.asarray(fit[key]) + difference
+                      for key in ("predicted_response_db", "correction_response_db")}}
+
+
+def fit_as_checked(profile, fraction):
+    """The fit a check is judged against.
+
+    With the shelf that was audible, and predicted from the raw measurement
+    the way the check reads its own recording: corrected first and smoothed
+    after.  The fit's stored prediction is the other way round, which is off
+    by more than a decibel beside a deep cut.  A profile that does not carry
+    its raw measurement keeps the stored prediction.
+    """
+    fit = fit_at_shelf_fraction(profile, fraction)
+    measurement = profile["measurement"]
+    positions = measurement.get("positions")
+    # A center check needs the original center response as its baseline.
+    level = positions["center_level_dbfs"] if positions else measurement.get("level_dbfs")
+    grid = np.asarray(measurement["frequency_hz"], dtype=float)
+    correction = np.asarray(fit["correction_response_db"], dtype=float)
+    level = np.asarray(level if level is not None else [], dtype=float)
+    if level.shape != grid.shape or correction.shape != grid.shape or not np.isfinite(level).all():
+        return fit
+    from calibration_dsp import perceptual_smooth
+    from calibration_optimizer import heard_response_db
+    checked = dict(fit, predicted_response_db=heard_response_db(grid, level, correction))
+    if positions:
+        checked["measured_smoothed_db"] = perceptual_smooth(grid, level)
+    return checked
+
+
+def refine_from_check(*, persist=True):
     """Fold what the check measured back into the raw estimate and fit again."""
     load_dsp()
     profile = load_profile(PROFILE)
     if profile is None:
         raise SystemExit("No calibration is installed to improve.")
+    if (profile.get("measurement") or {}).get("positions"):
+        raise SystemExit("A center check cannot refine all three positions. Repeat the series to adjust it.")
     check = load_verification()
     if check is None:
         raise SystemExit("Check the calibration first; there is nothing to learn from yet.")
@@ -3454,7 +5087,7 @@ def refine_from_check():
         raise SystemExit(
             "The last check was of a different profile. Check this one first."
         )
-    if not check.get("measurement_quality", {}).get("accepted"):
+    if check.get("verdict") == "inconclusive" or not check.get("measurement_quality", {}).get("accepted"):
         raise SystemExit(
             "The last check did not measure cleanly, so it cannot be used to improve "
             "anything. Run it again in a quiet room."
@@ -3462,28 +5095,199 @@ def refine_from_check():
     measurement = profile["measurement"]
     frequencies = np.asarray(measurement["frequency_hz"], dtype=float)
     residual = refinement_residual(check, frequencies)
-    refined = apply_refinement(measurement, residual)
-
     previous = measurement.get("refinement") or {}
-    total = np.asarray(
-        previous.get("residual_db") or np.zeros(frequencies.size), dtype=float
-    ) + residual
-    refined["refinement"] = {
-        "iterations": int(previous.get("iterations", 0)) + 1,
-        "residual_db": np.round(total, 3).tolist(),
-        "last_step_db": np.round(residual, 3).tolist(),
-        "largest_step_db": round(float(np.max(np.abs(residual))), 2),
-        "from_check_at": check.get("checked_at"),
-    }
+    accumulated = np.asarray(previous.get("residual_db") or np.zeros(frequencies.size), dtype=float)
     mic = profile["microphone"]
-    return profile_from_measurement(
-        profile["speaker"], mic, mic.get("channel", 0), profile.get("voicing", "neutral"),
-        refined, profile.get("loudness", "protected"), profile.get("bass", "normal"),
-        profile.get("channel_trim", "off"),
+    best = None
+    best_error = math.inf
+    # Compare both fits to the same acoustic check before changing any files.
+    for fraction in (0.5, 1.0):
+        step = fraction * residual
+        refined = apply_refinement(measurement, step)
+        trial = profile_from_measurement(
+            profile["speaker"], mic, mic.get("channel", 0), profile.get("voicing", "neutral"),
+            refined, profile.get("loudness", "protected"), profile.get("bass", "normal"),
+            profile.get("channel_trim", "off"), persist=False,
+        )
+        if not trial["fit"] or not trial["fit"]["optimizer_success"]:
+            continue
+        shelf_fraction = check.get("shelf_fraction", 1.0)
+        forecast = forecast_refinement(check, frequencies, fit_at_shelf_fraction(profile, shelf_fraction),
+                                       fit_at_shelf_fraction(trial, shelf_fraction))
+        if not forecast or forecast["projected_db"] >= best_error:
+            continue
+        best_error = forecast["projected_db"]
+        refined["refinement"] = {
+            "iterations": int(previous.get("iterations", 0)) + 1,
+            "residual_db": np.round(accumulated + step, 3).tolist(),
+            "last_step_db": np.round(step, 3).tolist(),
+            "largest_step_db": round(float(np.max(np.abs(step))), 2),
+            "from_check_at": check.get("checked_at"),
+            "step_fraction": fraction,
+            "forecast": forecast,
+        }
+        best = trial
+    if best is None:
+        return {"unchanged": True, "installed": False,
+                "message": "Kept your calibration. Neither adjustment predicted a reliable improvement."}
+    if persist:
+        save_proposal(best)
+    return best
+
+
+def comparable_profiles(previous, candidate):
+    """Only compare locally measured profiles of the same path and listening setup."""
+    if not previous or not candidate or previous.get("imported") or candidate.get("imported"):
+        return False
+    old_mic, new_mic = previous.get("microphone") or {}, candidate.get("microphone") or {}
+    return bool(
+        previous["speaker"]["name"] == candidate["speaker"]["name"]
+        and old_mic.get("name") and all(old_mic.get(k) == new_mic.get(k)
+                                       for k in ("name", "channel", "calibration_file"))
+        and all(previous.get(k) == candidate.get(k)
+                for k in ("voicing", "bass", "loudness", "channel_trim"))
+        and bool(previous.get("measurement", {}).get("positions"))
+            == bool(candidate.get("measurement", {}).get("positions"))
     )
 
 
+def finish_check(profile, report):
+    """Only the first reliable check of a new install may restore its predecessor."""
+    pending = DATA / "pending-comparison.json"
+    try:
+        record = parse_json(read_text_bounded(pending) or "{}")
+    except (OSError, ValueError):
+        record = {}
+    if (isinstance(record, dict) and record.get("candidate") == profile_identity(profile)
+            and record.get("installed") == profile.get("library_played_at")
+            and isinstance(record.get("check"), dict)
+            and isinstance(record.get("previous"), str) and LIBRARY_ID.fullmatch(record["previous"])):
+        old = load_profile(_entry_file(record["previous"]))
+        baseline = record["check"]
+        if (comparable_profiles(old, profile) and verification_matches(baseline, old)
+                and any(e["id"] == record["previous"] for e in library_entries())):
+            comparison = compare_checks(baseline, report)
+            if comparison and comparison["worse"]:
+                library_play(record["previous"])
+                pending.unlink(missing_ok=True)
+                write_atomic(VERIFICATION, json.dumps(baseline, indent=2) + "\n")
+                return dict(baseline, restored=True, comparison=comparison,
+                            message="Restored the previous calibration. The new check showed a regression.")
+        if report["verdict"] != "inconclusive":
+            pending.unlink(missing_ok=True)
+    write_atomic(VERIFICATION, json.dumps(report, indent=2) + "\n")
+    return report
+
+
+def verified_refinement():
+    """Audition a candidate in the live graph before changing any saved profile."""
+    candidate = refine_from_check(persist=False)
+    if candidate.get("unchanged"):
+        return candidate
+    original = load_profile(PROFILE)
+    with speakers_at_base([listening_sink(original), VIRTUAL_SINK]):
+        comparison, trial = audition(original, candidate)
+    if not comparison or not comparison["improved"]:
+        message = "Kept your calibration. The new check did not confirm an improvement."
+        if comparison:
+            message += (f" Target error {comparison['before_db']:.2f} → "
+                        f"{comparison['measured_db']:.2f} dB.")
+        return {"unchanged": True, "installed": False, "message": message,
+                "comparison": comparison}
+    candidate["measurement"]["refinement"]["verified"] = comparison
+    save_proposal(candidate)
+    install_now(candidate)
+    write_atomic(VERIFICATION, json.dumps(trial, indent=2) + "\n")
+    (DATA / "pending-comparison.json").unlink(missing_ok=True)
+    return candidate
+
+
+def audition(original, candidate):
+    """Check the candidate's filters in the running graph, then put the old ones back."""
+    previous = load_verification()
+    if (not comparable_profiles(original, candidate) or not previous or previous["stale"]
+            or compare_state()["bypass"] or graph_kind() != "calibrator" or not service_active()
+            or running_target() != candidate["speaker"]["name"]):
+        raise SystemExit("Switch on the checked calibration and use the same speaker and microphone.")
+    volume = sink_volume_db(listening_sink(original))
+    if previous.get("speaker_volume_db") is None or abs(previous["speaker_volume_db"] - volume) > 0.5:
+        raise SystemExit("The last check was made at another volume. Check this calibration again first.")
+    refuse_playing_speakers([original["speaker"]["name"]])
+    # The check measures linear filters only. Keep both sound effects off throughout.
+    controls = graph_controls(candidate["fit"], sink_volume_db=volume)
+    node = tuning_node_id()
+    live = live_controls(node) if node is not None else {}
+    if not controls.keys() <= live.keys():
+        raise SystemExit("Cannot read the active EQ. The current calibration was kept.")
+    saved = {k: live[k] for k in controls}
+    try:
+        if not apply_controls_live(controls):
+            raise SystemExit("Could not test the proposed filters.")
+        measurement_progress("Checking the proposed filters with the same microphone…")
+        trial = measure_check(candidate)
+    finally:
+        if tuning_node_id() != node or not apply_controls_live(saved):
+            activate_profile(original)
+    return compare_checks(previous, trial), trial
+
+
 def verify_calibration():
+    profile = load_profile(PROFILE)
+    if profile is None:
+        raise SystemExit("No calibration is installed, so there is nothing to check.")
+    return finish_check(profile, measure_check(profile))
+
+
+@contextlib.contextmanager
+def shelf_at_volume(fit, volume_db):
+    """Set the bass shelf for the volume being measured at, as the tracker would.
+
+    The tracker waits for the state lock while a check runs.  Yields the
+    fraction of the shelf that is audible, or None without a moving shelf.
+    """
+    wanted = dynamic_bass_controls(fit, volume_db)
+    if not wanted:
+        yield None
+        return
+    node = tuning_node_id()
+    live = live_controls(node) if node is not None else {}
+    if not wanted.keys() <= live.keys() or not apply_controls_live(wanted):
+        raise SystemExit("Cannot set the bass for the check. Try the check again.")
+    try:
+        yield wanted["bs_l:Gain"] / fit["bass_shelf"]["gain_db"]
+    finally:
+        apply_controls_live({name: live[name] for name in wanted})
+
+
+def measure_check(profile):
+    """Check the calibration from the same base volume as every measurement."""
+    refuse_unready_check(profile)
+    with speakers_at_base([listening_sink(profile), VIRTUAL_SINK]):
+        return _measure_check(profile)
+
+
+def refuse_unready_check(profile):
+    """What a check needs, asked before a volume is touched or a sound is made."""
+    if not service_active():
+        raise SystemExit("The tuning is not running; switch the calibration on first.")
+    if graph_kind() != "calibrator" or running_target() != profile["speaker"]["name"]:
+        raise SystemExit("Switch back to this calibration on its original speakers before checking.")
+    if compare_state()["bypass"]:
+        raise SystemExit(
+            "The calibration is switched off, so a check would measure the plain "
+            "speakers. Switch it on and try again."
+        )
+    if not any(item.get("name") == VIRTUAL_SINK for item in pactl_json("sinks")):
+        raise SystemExit("The calibrated output is not present; switch the calibration on first.")
+    mic = profile["microphone"]
+    if not any(item["name"] == mic["name"] for item in microphones()):
+        raise SystemExit(
+            "The check needs the microphone this calibration was made with "
+            f"({label(mic)}), and it is not connected."
+        )
+
+
+def _measure_check(profile):
     """Measure through the corrected output and compare it with the fit.
 
     Always with the microphone the calibration was made with, on the same
@@ -3492,36 +5296,31 @@ def verify_calibration():
     the speakers and the plan, so there is no way to ask for one.
     """
     load_dsp()
-    profile = load_profile(PROFILE)
-    if profile is None:
-        raise SystemExit("No calibration is installed, so there is nothing to check.")
-    if not service_active():
-        raise SystemExit("The tuning is not running; switch the calibration on first.")
-    if compare_state()["bypass"]:
-        raise SystemExit(
-            "The calibration is switched off, so a check would measure the plain "
-            "speakers. Switch it on and try again."
-        )
-    if not any(item.get("name") == VIRTUAL_SINK for item in pactl_json("sinks")):
-        raise SystemExit("The calibrated output is not present; switch the calibration on first.")
-
+    volume = sink_volume_db(listening_sink(profile))
     mic = profile["microphone"]
-    if not any(item["name"] == mic["name"] for item in microphones()):
-        raise SystemExit(
-            "The check needs the microphone this calibration was made with "
-            f"({label(mic)}), and it is not connected."
-        )
     channel = parse_channel_selection(mic.get("channel", 0))
     calibration_file = mic.get("calibration_file")
     # The one measurement that is deliberately made through the correction,
     # but never through the add-on that invents frequencies.
-    with added_sound_silenced() as muted:
+    shelf_fraction = 1.0
+    if dynamic_bass_controls(profile["fit"], 0):
+        node = tuning_node_id()
+        live = live_controls(node) if node is not None else {}
+        gain = live.get("bs_l:Gain")
+        if gain is None or gain != live.get("bs_r:Gain"):
+            raise SystemExit("Cannot read the current bass setting. Try the check again.")
+        shelf_fraction = min(1.0, max(0.0, gain / profile["fit"]["bass_shelf"]["gain_db"]))
+    with shelf_at_volume(profile["fit"], volume) as at_volume, added_sound_silenced() as muted:
+        shelf_fraction = at_volume if at_volume is not None else shelf_fraction
+        node_before = tuning_node_id()
         measurement = capture_measurement(
             VIRTUAL_SINK, mic["name"], channel, calibration_file,
             # The level default belongs to the real speakers behind the filter.
             level_sink=profile["speaker"]["name"],
             sweeps=VERIFICATION_SWEEPS, recording=VERIFICATION_RECORDING,
         )
+        if node_before is None or tuning_node_id() != node_before:
+            raise ValueError("The audio output changed during the check. Retry with the same speakers.")
     measurement["measured_through"] = {
         "sink": VIRTUAL_SINK, "corrected": True, "bass_enhancer_muted": bool(muted),
     }
@@ -3533,30 +5332,39 @@ def verify_calibration():
         ]), axis=0).tolist()
         if channels and all("snr_db" in item for item in channels) else None
     )
+    checked_fit = fit_as_checked(profile, shelf_fraction)
+    positions = profile["measurement"].get("positions")
     report = verification_report(
         measurement["frequency_hz"],
         measurement["level_dbfs"],
         snr,
-        profile["fit"],
+        checked_fit,
         profile["measurement"]["frequency_hz"],
     )
     report.update({
         "bass_enhancer_muted": measurement["measured_through"]["bass_enhancer_muted"],
         "checked_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "profile_created_at": profile.get("created_at"),
-        "profile_label": profile_summary(PROFILE)["label"] if PROFILE.exists() else None,
+        "shelf_fraction": shelf_fraction,
+        "profile_bass": profile.get("bass", "normal"),
+        "profile_loudness": profile.get("loudness", "protected"),
+        "speaker_volume_db": volume,
+        "profile_label": profile_summary_of(profile)["label"],
         "plugin_version": plugin_version(),
         "measurement_quality": quality,
         "level_search": measurement.get("level_search"),
         "stale": False,
     })
+    if positions:
+        report["position"] = "center"
     if not quality["accepted"]:
         report["verdict"] = "inconclusive"
         report["notes"] = [
             "The check itself did not measure cleanly, so it says nothing about the "
             "calibration."
         ] + list(quality["failures"])
-    write_atomic(VERIFICATION, json.dumps(report, indent=2) + "\n")
+    if report["verdict"] != "inconclusive":
+        report["score"] = share.local_score(profile, report)
     return report
 
 
@@ -3575,7 +5383,7 @@ def archived_microphones():
         if not raw:
             continue
         try:
-            record = json.loads(raw)
+            record = parse_json(raw)
         except ValueError:
             continue
         found[kind] = {
@@ -3666,7 +5474,7 @@ def registry_state():
     if not isinstance(state, dict):
         return {}
     kept = {"lookup": state.get("lookup") if state.get("lookup") in ("allowed", "declined") else None,
-            "share_explained": state.get("share_explained") is True, "uploads": {}}
+            "uploads": {}}
     uploads = state.get("uploads") if isinstance(state.get("uploads"), dict) else {}
     for identifier, url in list(uploads.items())[:20]:
         if isinstance(identifier, str) and REGISTRY_ID.fullmatch(identifier) and isinstance(url, str) \
@@ -3848,7 +5656,7 @@ def registry_lookup(refresh=False):
 def registry_cached():
     """What the last lookup found, without asking anyone: for the status the panel polls."""
     state = registry_state()
-    found = {"consent": state.get("lookup"), "profiles": [], "share_explained": state.get("share_explained"),
+    found = {"consent": state.get("lookup"), "profiles": [],
              "uploads": state.get("uploads", {}), "uploads_listed": uploads_listed(state)}
     if state.get("lookup") != "allowed":
         return found
@@ -3891,9 +5699,7 @@ def public_profile():
         checked = json.loads(read_text_bounded(VERIFICATION, 1 << 20, missing_ok=True) or "null")
     except (OSError, ValueError, RecursionError):
         checked = None
-    created = (load_profile(PROFILE) or {}).get("created_at")
-    # A check counts only for the calibration it checked.
-    if isinstance(checked, dict) and checked.get("profile_created_at") == created and not checked.get("stale"):
+    if isinstance(checked, dict) and verification_matches(checked, load_profile(PROFILE)):
         verification = checked
     try:
         public = share.public_payload(payload, verification)
@@ -4021,33 +5827,48 @@ def run_bounded(argv, *, input_text=None, env=None, seconds=GH_TIMEOUT_SECONDS, 
     return proc.returncode, kept[proc.stdout].decode("utf-8", "replace"), kept[proc.stderr].decode("utf-8", "replace")
 
 
-def gh_signed_in():
+GH_LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
+
+
+def gh_account():
+    """The GitHub account an upload would be published under, or None when not signed in.
+
+    A machine can hold several sign-ins, a private and a work one, and only
+    one is active.  The name comes from GitHub itself, so what the user agrees
+    to is the account the issue will carry.
+    """
     if not Path(GH).exists():
-        return False
+        return None
     try:
-        return run_bounded([GH, "auth", "status", "--hostname", "github.com"], env=gh_environment())[0] == 0
+        returncode, stdout, _ = run_bounded(
+            [GH, "api", "user", "--hostname", "github.com", "--jq", ".login"], env=gh_environment())
     except ToolFailed:
-        return False
+        return None
+    login = stdout.strip()
+    return login if returncode == 0 and GH_LOGIN.fullmatch(login) else None
 
 
 def share_status():
     """What Share can do here, and what it would send; asks nobody anything."""
     public, identifier, text = public_profile()
     state = registry_state()
+    account = gh_account()
     return {
         "id": identifier, "name": public["name"], "bytes": len(text),
         "microphone_kind": public["public"]["microphone_kind"],
         "checked": (public["public"].get("verification") or {}).get("verdict"),
         "score": share.objective_score(public),
-        "one_press": gh_signed_in(), "explained": state.get("share_explained"),
+        "one_press": account is not None, "account": account,
         "uploaded": state.get("uploads", {}).get(identifier),
         "registry": f"https://github.com/{share.REGISTRY_REPOSITORY}",
     }
 
 
-def share_upload():
+def share_upload(account):
     """Submit the calibration that is playing to the registry through the user's own GitHub sign-in.
 
+    ``account`` is the one the user agreed to publish under; when another is
+    signed in by now, nothing is sent.
     The `gh` tool does the signing in and holds the token; this process never
     sees it.  The profile goes to it on standard input.
     """
@@ -4056,8 +5877,12 @@ def share_upload():
     if identifier in state.get("uploads", {}):
         return {"url": state["uploads"][identifier], "id": identifier,
                 "message": "This calibration is already shared."}
-    if not gh_signed_in():
+    current = gh_account()
+    if current is None:
         raise SystemExit("The GitHub tool is not signed in here; use Share via the browser instead.")
+    if current != account:
+        raise SystemExit(f"The GitHub account signed in here is now {current}, so nothing was sent. "
+                         "Press Share again to see and agree to that.")
     body = ("Shared from the Omarchy Speaker Calibrator panel.\n\n### Profile\n\n```text\n" + text + "\n```\n")
     # What is published is numbers and a handful of fixed words.  Should anything
     # shaped like a credential ever be in it, nothing is sent.
@@ -4082,16 +5907,18 @@ def share_upload():
     source = (load_profile(PROFILE) or {}).get("library_id")
     if isinstance(source, str) and LIBRARY_ID.fullmatch(source):
         sources[identifier] = source
-    write_registry_state(uploads=uploads, upload_sources=sources, share_explained=True)
+    write_registry_state(uploads=uploads, upload_sources=sources)
     return {"url": found.group(0), "id": identifier,
             "message": "Shared. It is checked and published within a minute or two; the link shows how it went."}
 
 
-def share_press(confirmed=False):
+def share_press(confirmed=False, account=None):
     """Everything the Share button does, decided on the press and never before it.
 
-    The first time it answers with what would be sent, and sends nothing;
-    pressed again it shares.  With the GitHub tool signed in that is an upload,
+    The first press answers with what would be sent and under which GitHub
+    account, and sends nothing; only agreeing to exactly that shares.  It asks
+    for every calibration, because each one is published for good and the
+    signed-in account can have changed since the last.  With the GitHub tool signed in that is an upload,
     otherwise the profile goes to the clipboard for the registry's form.  Even
     asking the tool whether it is signed in reaches GitHub, which is why none
     of this runs when the panel merely opens.
@@ -4101,14 +5928,15 @@ def share_press(confirmed=False):
     if identifier in state.get("uploads", {}):
         return {"state": "uploaded", "url": state["uploads"][identifier], "id": identifier,
                 "message": "This calibration is already shared."}
-    one_press = gh_signed_in()
-    if not state.get("share_explained") and not confirmed:
-        return {"state": "confirm", "one_press": one_press, "id": identifier, "name": public["name"],
+    current = gh_account()
+    one_press = current is not None
+    if not confirmed or (account or None) != current:
+        return {"state": "confirm", "one_press": one_press, "account": current, "id": identifier, "name": public["name"],
                 "score": share.objective_score(public), "words": share.score_words(public),
                 "band": share.score_band(share.objective_score(public)),
                 "checked": (public["public"].get("verification") or {}).get("verdict")}
     if one_press:
-        return {"state": "uploaded", **share_upload()}
+        return {"state": "uploaded", **share_upload(current)}
     return {"state": "browser", **share_for_browser()}
 
 
@@ -4122,7 +5950,6 @@ def share_for_browser():
     except (OSError, subprocess.SubprocessError):
         raise SystemExit("The profile could not be put on the clipboard.")
     title = f"Calibration for {public['hardware']['label']} ({public['public']['microphone_kind']})"
-    write_registry_state(share_explained=True)
     return {"id": identifier,
             "url": f"https://github.com/{share.REGISTRY_REPOSITORY}/issues/new?"
                    + urllib.parse.urlencode({"template": "profile.yml", "title": title}),
@@ -4322,6 +6149,11 @@ def _check_section(section, what, gain_bounds=SHARE_GAIN_DB):
         raise ValueError(f"{what} has a gain outside {gain_bounds} dB")
 
 
+def _stage_count(value):
+    """One or two as a JSON integer: not true, not 2.0, not "2"."""
+    return type(value) is int and value in (1, 2)
+
+
 def valid_shared_payload(payload):
     """The document a shared file must be, or ValueError saying why not.
 
@@ -4361,6 +6193,14 @@ def valid_shared_payload(payload):
         if not isinstance(item, dict) or item.get("type", "peaking") not in SHARE_FILTER_TYPES:
             raise ValueError(f"filter {index} has an unknown type")
         _check_section(item, f"filter {index}")
+    protection = fit.get("bass_protection")
+    if protection is not None and (
+        not isinstance(protection, dict)
+        or not _within(protection.get("shelf_cap_db"), (0.0, 3.0))
+        or not _within(protection.get("taper_start_db"), (-9.0, -1.0))
+        or not _within(protection.get("taper_floor", 0.0), (0.0, 1.0))
+    ):
+        raise ValueError("the bass protection settings are out of range")
     for key in ("bass_shelf", "low_shelf", "high_shelf"):
         if fit.get(key):
             _check_section(fit[key], key)
@@ -4370,10 +6210,14 @@ def valid_shared_payload(payload):
             raise ValueError(f"the high-pass corner is outside {SHARE_HIGHPASS_HZ} Hz")
         if not _within(highpass.get("q", 0.707), SHARE_HIGHPASS_Q):
             raise ValueError("the high-pass Q is out of range")
-        if highpass.get("stages", 1) not in (1, 2):
+        if not _stage_count(highpass.get("stages", 1)):
             raise ValueError("the high-pass must have one or two stages")
     if "highpass_hz" in fit and not _within(fit["highpass_hz"], SHARE_HIGHPASS_HZ):
         raise ValueError(f"the high-pass corner is outside {SHARE_HIGHPASS_HZ} Hz")
+    # The older spelling of the stage count, read when there is no highpass
+    # object: held to the same one or two.
+    if "highpass_stages" in fit and not _stage_count(fit["highpass_stages"]):
+        raise ValueError("the high-pass must have one or two stages")
     trim = fit.get("channel_trim")
     if trim:
         if not isinstance(trim, dict) or not all(
@@ -4452,9 +6296,17 @@ def _library_fingerprint(profile):
 
 
 def _library_known():
-    """The ids in the list and the filters of its entries, for shared_summary."""
+    """The ids in the list and the filters of its entries, for shared_summary.
+
+    A list that cannot be read knows nothing, and the files in Downloads are
+    still listed: the status reports the list's trouble on its own.
+    """
     ids, filters = set(), set()
-    for entry in _read_index() or []:
+    try:
+        entries = _read_index() or []
+    except (OSError, SystemExit):
+        entries = []
+    for entry in entries:
         ids.add(entry["id"])
         try:
             profile = load_profile(_entry_file(entry["id"]))
@@ -4738,14 +6590,21 @@ def _pink_noise(seconds, rate, seed):
     return noise / np.max(np.abs(noise))
 
 
+# Twenty seconds of sound, decoded or measured; ffmpeg needs a second or two.
+FFMPEG_SECONDS = 120.0
+
+
 def vendor_test_signal(reference, rate):
     """A hot master to run through the chain: a track, or pink noise."""
     if reference:
-        proc = subprocess.run(
-            ["/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-i", str(reference), "-t", str(VENDOR_REFERENCE_SECONDS),
-             "-ac", "2", "-ar", str(rate), "-f", "f32le", "-"],
-            capture_output=True, check=False,
-        )
+        try:
+            proc = subprocess.run(
+                ["/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-i", str(reference), "-t", str(VENDOR_REFERENCE_SECONDS),
+                 "-ac", "2", "-ar", str(rate), "-f", "f32le", "-"],
+                capture_output=True, check=False, timeout=FFMPEG_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            raise SystemExit(f"ffmpeg took too long to read {reference}.")
         if proc.returncode != 0 or not proc.stdout:
             raise SystemExit(f"ffmpeg could not read {reference}: {proc.stderr.decode('utf-8', 'ignore')[:200]}")
         signal = np.frombuffer(proc.stdout, dtype=np.float32).astype(float)
@@ -4762,11 +6621,14 @@ def ebur128_lra(signal, rate):
     if not shutil.which("ffmpeg"):
         return None
     pcm = np.clip(signal, -1.0, 1.0).astype(np.float32).tobytes()
-    proc = subprocess.run(
-        ["/usr/bin/ffmpeg", "-nostdin", "-v", "info", "-f", "f32le", "-ar", str(rate), "-ac", "2", "-i", "-",
-         "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
-        input=pcm, capture_output=True, check=False,
-    )
+    try:
+        proc = subprocess.run(
+            ["/usr/bin/ffmpeg", "-nostdin", "-v", "info", "-f", "f32le", "-ar", str(rate), "-ac", "2", "-i", "-",
+             "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
+            input=pcm, capture_output=True, check=False, timeout=FFMPEG_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     match = re.search(r"LRA:\s*(-?\d+(?:\.\d+)?)\s*LU", proc.stderr.decode("utf-8", "ignore"))
     return float(match.group(1)) if match else None
 
@@ -4979,7 +6841,7 @@ VENDOR_TRIAL = DATA / "vendor-trial.json"
 VENDOR_OVERLAY = DATA / "omarchy-path"
 OMARCHY_SHARE = Path(os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy")
 VENDOR_HEADER = "Fitted by the Omaxian PipeWire Speaker Calibrator"
-CALIBRATOR_HEADER = "# Generated by Omaxian PipeWire Speaker Calibrator"
+CALIBRATOR_HEADER = "# Generated by Omarchy Speaker Calibrator"
 # The gapless way to hear the rendered tuning: a second host beside the
 # calibration, with its own sink, and the playing streams moved across.  A
 # PipeWire stream moves between sinks without a break, so nothing stops and
@@ -5046,7 +6908,7 @@ def vendor_export_status():
 
 def vendor_trial_active():
     try:
-        marker = json.loads(read_text_bounded(VENDOR_TRIAL) or "")
+        marker = parse_json(read_text_bounded(VENDOR_TRIAL) or "")
     except (OSError, UnsafeFile, ValueError):
         return False
     return bool(marker) and (graph_kind() == "vendor-trial" or trial_sink_present())
@@ -5108,8 +6970,7 @@ def reinstall_profile(profile):
         secure_directory(path.parent)
     write_atomic(HOST, HOST_TEXT)
     method = activate_profile(profile)
-    if profile.get("loudness_compensation") == "on":
-        start_loudness_tracker()
+    start_loudness_tracker()
     return method
 
 
@@ -5229,7 +7090,7 @@ def cached_status():
     a stale panel is better than a wrong one.
     """
     try:
-        payload = json.loads(read_text_bounded(STATUS_CACHE) or "")
+        payload = parse_json(read_text_bounded(STATUS_CACHE) or "")
     except (OSError, ValueError):
         return {}
     return payload if isinstance(payload, dict) and payload.get("service") else {}
@@ -5248,25 +7109,38 @@ def status_registry():
             found["share_score"] = share.objective_score(public)
             found["share_band"] = share.score_band(found["share_score"])
             found["share_checked"] = (public["public"].get("verification") or {}).get("verdict")
-            # A check made after sharing makes it a different profile: sharing again replaces the earlier one.
-            found["share_replaces"] = bool(found.get("uploads")) and found["shared_url"] is None
+            # The registry keeps one per machine and kind of microphone, so a new upload
+            # replaces only an earlier one of the same kind.  The kind is in the identifier.
+            kind = identifier[11:].split("-", 1)[0]
+            found["share_replaces"] = found["shared_url"] is None and any(
+                earlier[11:].split("-", 1)[0] == kind for earlier in found.get("uploads") or {})
     except (SystemExit, Exception):
         pass
     return found
 
 
 def status_payload():
+    library_error = None
     try:
         # The first status after an update fills the list from the old slots,
         # which writes PROFILE again; read it after that.
         library_entries()
+    except LibraryUnreadable as error:
+        # Said in the panel, or an empty list would look like every
+        # calibration and pin gone.
+        library_error = str(error)
     except (OSError, SystemExit):
         pass
     profile = load_profile(PROFILE)
     proposal = load_profile(PROPOSAL)
     active = "active" if service_active() else "inactive"
-    default = run(["pactl", "get-default-sink"], check=False, capture=True).stdout.strip()
+    default = default_sink()
     compare = compare_payload(profile)
+    speaker = listening_sink(profile)
+    try:
+        away = bool(profile) and speaker != VIRTUAL_SINK and speakers_away(pactl_json("sinks"), speaker)
+    except (subprocess.CalledProcessError, ValueError, OSError):
+        away = False
     payload = {"service": active or "inactive", "defaultSink": default or "unknown",
             # The fallback is a node name, which the device also chooses.
             "defaultSinkDescription": (short_label(sink_description(default))
@@ -5275,6 +7149,9 @@ def status_payload():
             "calibratedSink": VIRTUAL_SINK,
             "profile": profile, "proposal": proposal,
             "enabled": active == "active" and default == VIRTUAL_SINK and graph_kind() == "calibrator",
+            # Gone, or switched to headphones: there is no way back to the
+            # calibration to offer until they return.
+            "speakersAway": away,
             # Whose graph the host is running, and whether a rendered tuning
             # is being heard through Omarchy's installer.
             "graph": graph_kind(),
@@ -5287,6 +7164,7 @@ def status_payload():
             "deepBass": (profile or {}).get("deep_bass", "off"),
             # Every calibration that can be played from the list, playing one marked.
             "library": library_status(profile),
+            "libraryError": library_error,
             "loudnessCompensation": (profile or {}).get("loudness_compensation", "off"),
             "loudnessTracker": "running" if loudness_running() else "stopped",
             "microphones": archived_microphones(),
@@ -5343,7 +7221,7 @@ def wizard():
     answer = input("Choose [f]lat (recommended) or [w]arm? [f]: ").strip().lower()
     voicing = "warm" if answer.startswith("w") else "neutral"
     print("\nBass:\n  Normal: the measured correction only."
-          "\n  Full: a +3 dB low shelf at the speaker's knee, paid for by input trim.")
+          "\n  Full: up to +3 dB at the speaker's knee, easing back near maximum volume.")
     answer = input("Choose [n]ormal (recommended) or [f]ull? [n]: ").strip().lower()
     bass = "full" if answer.startswith("f") else "normal"
     print("\nLoudness:\n  Protected: cleanest; the cuts make the speaker a little quieter."
@@ -5421,12 +7299,16 @@ def status():
     check = payload.get("verification")
     if check:
         errors = check["target_error_db"]
+        if not check.get("stale") and check.get("score") is not None:
+            print(f"Calibration score: {check['score']}/100")
         print(f"Last check: {check['verdict'].upper()}"
               + (" (stale, the profile changed since)" if check.get("stale") else "")
               + f" · off plan by {check['model_error_db']['rms']:.1f} dB"
               + f" · target error {errors['before']:.1f} → {errors['measured']:.1f} dB")
     if payload.get("bypass"):
         print("Calibration is switched off (bypassed); run 'bypass-toggle' to switch it on.")
+    if payload.get("libraryError"):
+        print(payload["libraryError"])
     rows = payload.get("library") or []
     if rows:
         print("Calibrations (* plays; 'library-play-json --id <id>' plays another):")
@@ -5476,6 +7358,12 @@ def main():
         # A measurement was killed before it could put the microphone's input
         # level back.
         restore_microphone_volume()
+    if SPEAKER_VOLUME_STATE.exists():
+        # And the same for the speakers' volume.
+        restore_speaker_volume()
+    if OWED_VOLUME_STATE.exists():
+        # A device that was pulled out during a measurement may be back.
+        restore_owed_volumes()
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command")
     for name in ("wizard", "status", "status-json", "status-cache-json",
@@ -5486,7 +7374,7 @@ def main():
     for name in ("deep-bass-toggle",
                  "install-measurement-support", "loudness-toggle"):
         sub.add_parser(name)
-    sub.add_parser("verify-json")
+    sub.add_parser("verify-json").add_argument("--progress", action="store_true")
     lookup = sub.add_parser("registry-lookup-json", help="calibrations shared for this machine's model")
     lookup.add_argument("--refresh", action="store_true")
     lookup.add_argument("--quiet", action="store_true",
@@ -5497,8 +7385,10 @@ def main():
     load.add_argument("--id", required=True)
     pressed = sub.add_parser("share-json", help="what the panel's Share button does")
     pressed.add_argument("--confirmed", action="store_true", help="what it sends has been shown and agreed to")
+    pressed.add_argument("--account", help="the GitHub account that was shown and agreed to")
     sub.add_parser("share-status-json", help="what sharing the playing calibration would send, and how")
-    sub.add_parser("share-upload-json", help="share the playing calibration through the signed-in GitHub tool")
+    upload = sub.add_parser("share-upload-json", help="share the playing calibration through the signed-in GitHub tool")
+    upload.add_argument("--account", required=True, help="the GitHub account you agree to publish it under")
     sub.add_parser("share-browser-json", help="put the profile on the clipboard and name the form to paste it into")
     remember = sub.add_parser("remember-selection-json",
                               help="keep the speaker and microphone picked by hand across restarts")
@@ -5527,8 +7417,9 @@ def main():
     imported.add_argument("--file", help="a shared file in the Downloads folder, by name")
     imported.add_argument("--path", help="a shared file anywhere, for use from a terminal")
     refine = sub.add_parser("refine-json")
+    refine.add_argument("--progress", action="store_true")
     refine.add_argument("--install", action="store_true",
-                        help="install and play the improved profile")
+                        help="play test sweeps and install only a measured improvement")
     linearity = sub.add_parser(
         "microphone-linearity-json",
         help="check whether the microphone path compresses, with a few quiet probes")
@@ -5537,7 +7428,12 @@ def main():
     linearity.add_argument("--channel", default="0")
     linearity.add_argument("--bypass", action="store_true",
                            help="probe again with the processing switches off, then restore them")
+    cancel = sub.add_parser("cancel-positions-json")
+    cancel.add_argument("--session", required=True)
     calibrate = sub.add_parser("calibrate-json")
+    calibrate.add_argument("--position", choices=POSITIONS)
+    calibrate.add_argument("--session")
+    calibrate.add_argument("--progress", action="store_true")
     calibrate.add_argument("--sink", required=True)
     calibrate.add_argument("--mic", required=True)
     calibrate.add_argument("--channel", default="0")
@@ -5562,8 +7458,12 @@ def main():
     if command in READ_ONLY_COMMANDS:
         dispatch(args, command)
         return
-    with state_lock():
+    with state_lock(COMMAND_LOCK_WAIT_SECONDS):
         dispatch(args, command)
+
+
+# Longer than the volume tracker's longest ramp, far shorter than a measurement.
+COMMAND_LOCK_WAIT_SECONDS = 1.5
 
 
 # Commands that change nothing a second run could trip over, and so run
@@ -5590,11 +7490,11 @@ def dispatch(args, command):
     elif command == "registry-load-json":
         print(json.dumps(registry_load(args.id)))
     elif command == "share-json":
-        print(json.dumps(share_press(args.confirmed)))
+        print(json.dumps(share_press(args.confirmed, args.account)))
     elif command == "share-status-json":
         print(json.dumps(share_status()))
     elif command == "share-upload-json":
-        print(json.dumps(share_upload()))
+        print(json.dumps(share_upload(args.account)))
     elif command == "share-browser-json":
         print(json.dumps(share_for_browser()))
     elif command == "remember-selection-json":
@@ -5602,6 +7502,10 @@ def dispatch(args, command):
     elif command == "devices-json":
         print(json.dumps(devices_payload()))
     elif command == "status-json":
+        # The slots of before first: the tracker reads the playing profile as it starts.
+        with contextlib.suppress(OSError, SystemExit):
+            library_entries()
+        keep_tracker_current()
         print(json.dumps(status_payload()))
     elif command == "status-cache-json":
         print(json.dumps(cached_status()))
@@ -5612,12 +7516,16 @@ def dispatch(args, command):
     elif command == "microphone-linearity-json":
         print(json.dumps(
             microphone_linearity(args.sink, args.mic, args.channel, args.bypass), indent=2))
+    elif command == "cancel-positions-json":
+        position_session(args.session)
+        (DATA / "positions.json").unlink(missing_ok=True)
+        print("{}")
     elif command == "calibrate-json":
         profile = calibrate_noninteractive(
             args.sink, args.mic, args.channel, args.voicing, args.mic_cal_file,
-            args.loudness, args.bass, args.channel_trim,
+            args.loudness, args.bass, args.channel_trim, position=args.position, session=args.session,
         )
-        if args.install:
+        if args.install and "next_position" not in profile:
             profile = install_if_accepted(profile)
         print(json.dumps(profile))
     elif command == "reanalyze-saved-json":
@@ -5661,8 +7569,10 @@ def dispatch(args, command):
     elif command == "install-measurement-support":
         print(json.dumps(install_measurement_support()))
     elif command == "refine-json":
-        profile = refine_from_check()
-        print(json.dumps(install_if_accepted(profile) if args.install else profile))
+        try:
+            print(json.dumps(verified_refinement() if args.install else refine_from_check()))
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
     elif command == "ensure-running":
         print(json.dumps(ensure_running()))
     else:

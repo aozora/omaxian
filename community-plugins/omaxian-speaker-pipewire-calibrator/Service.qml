@@ -8,6 +8,8 @@ Item {
   property var microphones: []
   property var status: ({ service: "unknown", enabled: false, profile: null, bypass: false })
   property var proposal: null
+  property var positionSession: null
+  property var _positionArguments: []
   // Asked for only when the comparison is on screen: it carries two full
   // curves, which have no business in every status refresh.
   property var micComparison: null
@@ -60,6 +62,8 @@ Item {
   readonly property int _maxOutput: 262144
   readonly property int _maxError: 8192
   property bool _overflowed: false
+  // The end of the error stream that is not a whole line yet.
+  property string _errorLine: ""
 
   // What the panel starts by itself: opening it, refreshing, remembering a
   // pick.  None of these is an answer to a failure, so none of them may take
@@ -67,16 +71,20 @@ Item {
   readonly property var _ownPhases: ["status", "devices", "cache", "mics", "remember", "registry"]
   function start(operation, arguments) {
     if (busy || helperPath === "") return
+    if (["measure", "verify", "refit", "refine", "relevel", "library", "deepbass", "loudness"].indexOf(operation) >= 0) {
+      shareStatus = null
+      shareNote = ""
+    }
     phase = operation
     if (_ownPhases.indexOf(operation) < 0) {
       error = ""
       offer = null
     }
     message = operation === "measure"
-      ? "Measuring — a short level check, then six sweeps, about 30 seconds. Keep quiet…"
+      ? "Setting microphone level before the sweeps. Keep quiet…"
       : operation === "library" ? "Switching…"
       : operation === "bypass" ? "Switching…"
-      : operation === "verify" ? "Checking — playing the sweeps through the calibration…"
+      : operation === "verify" ? "Setting microphone level before checking the calibration…"
       : operation === "refine" ? "Improving from the last check…"
       : operation === "deepbass" ? "Switching deep bass…"
       : operation === "loudness" ? "Switching loudness compensation…"
@@ -87,12 +95,14 @@ Item {
       : operation === "vendorrestore" ? "Bringing the calibration back…"
       : operation === "import" ? "Loading the shared calibration…"
       : operation === "refit" ? "Applying…"
-      : operation === "remember" || operation === "registry" ? message
+      : operation === "remember" || operation === "registry" || operation === "status" ? message
       : operation === "registryload" ? "Loading the shared calibration…"
       : operation === "share" ? "Sharing the calibration…" : "Working…"
     _stdout = ""
     _stderr = ""
+    _errorLine = ""
     _overflowed = false
+    killTimer.stop()
     // Keep mise/user-site packages from shadowing Arch's matched NumPy/SciPy
     // pair.  -s disables only the user site; /usr/lib Python packages remain.
     process.command = ["/usr/bin/env", "-u", "PYTHONHOME", "-u", "PYTHONPATH",
@@ -104,6 +114,7 @@ Item {
   function simpleLabel(profile) {
     if (!profile) return ""
     var parts = []
+    if ((profile.measurement || {}).positions) parts.push("3 positions")
     parts.push(profile.bass === "full" ? "Fuller bass on" : "Fuller bass off")
     var loudness = profile.loudness || "protected"
     parts.push(loudness === "matched" ? "Louder on"
@@ -195,7 +206,23 @@ Item {
     start("registry", ["registry-lookup-json", "--quiet"].concat(refresh ? ["--refresh"] : []))
   }
   function registryLoad(identifier) { start("registryload", ["registry-load-json", "--id", String(identifier)]) }
-  function share(confirmed) { start("share", ["share-json"].concat(confirmed ? ["--confirmed"] : [])) }
+  // When the question was put.  A second click that was already on its way
+  // when it appeared is not an answer to it.
+  property double shareAskedAt: 0
+  property bool shareUploading: false
+  function share(confirmed) {
+    if (confirmed && Date.now() - shareAskedAt < 1000) return
+    shareUploading = confirmed === true
+    // Agreeing is to the account that was shown, so it goes along and is held to it.
+    var account = shareStatus ? String(shareStatus.account || "") : ""
+    start("share", ["share-json"].concat(confirmed ? ["--confirmed"] : [],
+                                         confirmed && account !== "" ? ["--account", account] : []))
+  }
+  function declineShare() {
+    if (busy) return
+    shareStatus = null
+    shareNote = ""
+  }
   // Only ever the registry's own pages, whatever a reply says.
   // The two pages this ever opens, each in its whole shape: a submission's
   // issue, and the registry's form with a title made of plain words.
@@ -225,14 +252,29 @@ Item {
   }
   // Measure; with install=true the result is installed and played as soon as
   // it passes, so one press does the whole job.
-  function measure(sink, mic, channel, options, install) {
-    setProposal(null)
-    var arguments = ["calibrate-json", "--sink", sink, "--mic", mic,
+  function measure(sink, mic, channel, options, install, threePositions) {
+    if (busy || positionSession) return
+    if (!threePositions) setProposal(null)
+    var arguments = ["calibrate-json", "--progress", "--sink", sink, "--mic", mic,
                      "--channel", String(channel)].concat(optionArguments(options))
     if (options.micCalibrationFile && options.micCalibrationFile.length > 0)
       arguments.push("--mic-cal-file", options.micCalibrationFile)
     if (install) arguments.push("--install")
+    _positionArguments = threePositions ? arguments.slice() : []
+    if (threePositions) arguments.push("--position", "center")
     start("measure", arguments)
+  }
+  function continuePositions() {
+    if (busy || !positionSession) return
+    start("measure", _positionArguments.concat(["--position", positionSession.next_position,
+                                                "--session", positionSession.session]))
+  }
+  function cancelPositions() {
+    if (busy || !positionSession) return
+    var token = positionSession.session
+    positionSession = null
+    _positionArguments = []
+    start("cancelPositions", ["cancel-positions-json", "--session", token])
   }
   // Re-fit the last recorded sweeps with different options and play the
   // result; what played before stays in the list.
@@ -265,29 +307,42 @@ Item {
   function bypass() { start("bypass", ["bypass-toggle"]) }
   // Put the sound back through the calibration after the output moved.
   function useCalibratedOutput() { start("output", ["use-calibrated-output"]) }
-  function verify() { start("verify", ["verify-json"]) }
-  function refine() { start("refine", ["refine-json", "--install"]) }
+  function verify() { start("verify", ["verify-json", "--progress"]) }
+  function refine() { start("refine", ["refine-json", "--install", "--progress"]) }
   // One button: installs the add-on the first time, switches it after that.
   function deepBass() { start("deepbass", ["deep-bass-toggle"]) }
-  // Measuring needs numpy and scipy, which Omarchy does not ship.
+  // Package installation runs in a separate terminal. Recheck for two minutes.
+  Timer {
+    id: setupPoll
+    interval: 4000
+    repeat: true
+    property int remaining: 0
+    onTriggered: {
+      if (--remaining <= 0) {
+        stop()
+        if (!root.busy) root.message = "Reopen the panel after completing package setup."
+      } else if (!root.busy) root.refreshStatus()
+    }
+  }
   function installMeasurementSupport() {
     start("support", ["install-measurement-support"])
   }
   function loudnessCompensation() { start("loudness", ["loudness-toggle"]) }
 
-  // One plain sentence about the last check.
+  // What the check found, the improvement first.  A failed check says so first.
   function verificationSummary(check) {
     if (!check) return ""
     if (check.verdict === "inconclusive")
       return "The check could not measure cleanly, so it says nothing about the calibration."
     var errors = check.target_error_db || {}
-    var gained = Number(errors.before || 0) - Number(errors.measured || 0)
     var off = Number((check.model_error_db || {}).rms || 0).toFixed(1)
-    if (check.verdict === "pass")
-      return "Checked: the sound follows the plan within " + off + " dB, and sits "
-        + gained.toFixed(1) + " dB closer to the target than the plain speakers."
-    return "Check " + String(check.verdict) + ": "
-      + ((check.notes && check.notes.length > 0) ? check.notes[0] : "off plan by " + off + " dB.")
+    var before = Number(errors.before), measured = Number(errors.measured)
+    var note = (check.notes && check.notes.length > 0) ? check.notes[0] : "off plan by " + off + " dB."
+    if (check.verdict === "fail" || !(before > 0) || !(measured < before))
+      return check.verdict === "pass" ? "Check passed · " + off + " dB from the plan"
+        : "Check " + String(check.verdict) + ": " + note
+    return Math.round(100 * (before - measured) / before) + "% closer to the target"
+      + (check.verdict === "pass" ? " · check passed" : "\nCheck " + String(check.verdict) + ": " + note)
   }
 
   // Append one chunk if it fits, and stop the run if it does not.  Killing on
@@ -307,6 +362,45 @@ Item {
     }
     if (isError) _stderr += chunk
     else _stdout += chunk
+  }
+
+  // The error stream carries the helper's progress lines between its
+  // messages, so it is taken apart into lines here.  It is read in chunks all
+  // the same: a reader that splits lines itself holds a whole line in memory
+  // before any limit applies to it, and a line need never end.
+  function _collectError(chunk) {
+    if (_overflowed) return
+    var lines = (_errorLine + chunk).split("\n")
+    var rest = lines.pop()
+    for (var i = 0; i < lines.length; i++) _errorLineRead(lines[i])
+    if (rest.length > _maxError) {
+      _errorLine = ""
+      _collect(rest, true)
+      return
+    }
+    _errorLine = rest
+  }
+
+  function _errorLineRead(line) {
+    if ((phase === "measure" || phase === "verify" || phase === "refine") && line.startsWith("progress "))
+      // Shown in the panel's heading, which the shell draws: no markup.
+      message = line.slice(9, 200).replace(/[<>&]/g, "")
+    else _collect(line + "\n", true)
+  }
+
+  function _finishError() {
+    var rest = _errorLine
+    _errorLine = ""
+    if (rest.length) _errorLineRead(rest)
+  }
+
+  // The panel starts with three reads, one after the other: the last known
+  // state, the devices, the status.  The status is also what keeps the volume
+  // follower on the version of the plugin that is installed, so it is asked
+  // for whether or not the two before it gave an answer.
+  function _continueStartup(ended) {
+    if (ended === "cache") Qt.callLater(root.refresh)
+    else if (ended === "devices") Qt.callLater(root.refreshStatus)
   }
 
   // If the term did not land, insist.
@@ -349,15 +443,23 @@ Item {
     }
     stderr: SplitParser {
       splitMarker: ""
-      onRead: function (chunk) { root._collect(chunk, true) }
+      onRead: function (chunk) { root._collectError(chunk) }
     }
     onExited: function(exitCode) {
+      root._finishError()
+      // It has ended.  Left running, the timer would end the next run in its place.
+      killTimer.stop()
       var raw = String(root._stdout || "").trim()
       var err = String(root._stderr || "").trim()
+      var ended = root.phase
+      // The last known state is only there to draw from sooner: without it
+      // the status that follows says the same, so its failure is not shown.
+      var shown = ended !== "cache"
       if (root._overflowed) {
-        root.error = "The helper produced more output than the panel will read."
+        if (shown) root.error = "The helper produced more output than the panel will read."
         root.message = ""
         root.phase = ""
+        root._continueStartup(ended)
         return
       }
       if (exitCode !== 0) {
@@ -373,9 +475,10 @@ Item {
             return
           }
         } catch (notJson) {}
-        root.error = err || raw || "Operation failed"
+        if (shown) root.error = err || raw || "Operation failed"
         root.message = ""
         root.phase = ""
+        root._continueStartup(ended)
         return
       }
       try {
@@ -404,6 +507,10 @@ Item {
         if (root.phase === "support") {
           var support = JSON.parse(raw)
           root.message = support.message || ""
+          if (support.started) {
+            setupPoll.remaining = 30
+            setupPoll.restart()
+          }
           root.phase = ""
           Qt.callLater(root.refreshStatus)
           return
@@ -427,6 +534,11 @@ Item {
         if (root.phase === "status") {
           var statusPayload = JSON.parse(raw)
           root.status = statusPayload
+          var packages = statusPayload.measurementSupport
+          if (setupPoll.running && packages && packages.available && !(packages.recommended || []).length) {
+            setupPoll.stop()
+            root.message = "Setup complete. Ready to calibrate."
+          }
           if (root.shareStatus && root._shareFor !== String((statusPayload.profile || {}).created_at || "")) {
             root.shareStatus = null
             root.shareNote = ""
@@ -447,26 +559,43 @@ Item {
           // screen makes an idle panel look busy.
           if (root.message === "Working…") root.message = ""
         }
+        else if (root.phase === "cancelPositions") {
+          root.message = "Three-position measurement canceled"
+        }
         else if (root.phase === "measure" || root.phase === "refit" || root.phase === "refine") {
+          var result = JSON.parse(raw)
+          if (root.phase === "measure") {
+            if (result.next_position) {
+              root.positionSession = result
+              root.message = ""
+              root.phase = ""
+              return
+            }
+            root.positionSession = null
+            root._positionArguments = []
+          }
           // A measurement is archived per microphone, so whatever comparison
           // is on screen no longer describes what is stored.
           if (root.micComparison) root._micsPending = true
-          var result = JSON.parse(raw)
+          if (root.phase === "refine" && result.unchanged) {
+            root.message = result.message
+            root.phase = ""
+            return
+          }
           root.setProposal(result)
           var accepted = result.quality && result.quality.accepted
           if (accepted && result.installed) {
-            root.status = Object.assign({}, root.status, { enabled: true, profile: result, bypass: false })
+            root.status = Object.assign({}, root.status, { enabled: true, profile: result, bypass: false, verification: null })
             var refinement = ((result.measurement || {}).refinement) || {}
             root.message = root.phase === "measure"
               ? "Calibrated and playing: " + root.simpleLabel(result)
                 + (root.status.library && root.status.library.length > 0
                    ? " · the one before is in the list" : "")
-                + ((result.microphone || {}).internal === true ? ""
-                   : " · check it to prove it works")
+                + " · now check it to see your score"
               : root.phase === "refine"
-                ? "Improved from the check, round " + refinement.iterations
-                  + " · biggest change " + Number(refinement.largest_step_db || 0).toFixed(1)
-                  + " dB · check it again to see if it helped"
+                ? "Refit verified · measured target error "
+                  + Number(refinement.verified.before_db).toFixed(2) + " → "
+                  + Number(refinement.verified.measured_db).toFixed(2) + " dB"
                 : "Applied: " + root.simpleLabel(result)
             if (result.activation === "restart") root.message += " · tuning restarted once"
             Qt.callLater(root.refreshStatus)
@@ -479,7 +608,7 @@ Item {
             root.message = "The measurement was rejected — see the guidance below and try again"
         } else if (root.phase === "relevel") {
           var levelled = JSON.parse(raw)
-          root.status = Object.assign({}, root.status, { profile: levelled.profile, bypass: false })
+          root.status = Object.assign({}, root.status, { profile: levelled.profile, bypass: false, verification: null })
           if (levelled.proposal) root.setProposal(levelled.proposal)
           root.message = levelled.message || ""
           Qt.callLater(root.refreshStatus)
@@ -503,7 +632,8 @@ Item {
           root.message = trial.message || ""
           Qt.callLater(root.refreshStatus)
         } else if (root.phase === "registry") {
-          root.registry = JSON.parse(raw)
+          // An answer that came through is not unreachable, whatever the last one was.
+          root.registry = Object.assign({}, root.registry, { unreachable: undefined }, JSON.parse(raw))
         } else if (root.phase === "registryload") {
           var fetched = JSON.parse(raw)
           if (fetched.profile && fetched.profile.installed)
@@ -515,6 +645,7 @@ Item {
           root.shareStatus = pressed
           root._shareFor = String((root.status.profile || {}).created_at || "")
           root.shareNote = pressed.state === "confirm" ? "" : String(pressed.message || "")
+          if (pressed.state === "confirm") root.shareAskedAt = Date.now()
           if (pressed.state === "uploaded") {
             root.registry = Object.assign({}, root.registry, { shared_url: pressed.url })
             root.message = "Shared with everyone"
@@ -530,8 +661,9 @@ Item {
           Qt.callLater(root.refreshStatus)
         } else if (root.phase === "verify") {
           var check = JSON.parse(raw)
-          root.status = Object.assign({}, root.status, { verification: check })
-          root.message = root.verificationSummary(check)
+          if (!check.restored)
+            root.status = Object.assign({}, root.status, { verification: check })
+          root.message = check.restored ? check.message : ""
           // A check changes what sharing would publish and how it scores;
           // the next step and the share rows read that from the status.
           Qt.callLater(root.refreshStatus)
@@ -565,7 +697,10 @@ Item {
           root.message = "Calibration stopped and removed from the output"
         }
       } catch (exception) {
-        root.error = "Invalid response from calibration helper"
+        if (shown) root.error = "Invalid response from calibration helper"
+        root.phase = ""
+        root._continueStartup(ended)
+        return
       }
       root.phase = ""
     }

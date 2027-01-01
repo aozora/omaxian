@@ -23,12 +23,14 @@ ROOT = Path(tempfile.mkdtemp(prefix="speaker-calibrator-tests-"))
 atexit.register(shutil.rmtree, ROOT, True)
 os.environ["XDG_CONFIG_HOME"] = str(ROOT / "config")
 os.environ["XDG_DATA_HOME"] = str(ROOT / "data")
+# Omaxian keeps pidfiles here: a test must never read or signal the real ones.
+os.environ["XDG_RUNTIME_DIR"] = str(ROOT / "runtime")
 
 # Everything the helper starts that talks to the session's audio, its
 # services, the desktop or GitHub.
 LIVE_COMMANDS = frozenset((
     "systemctl", "pactl", "pw-cli", "pw-dump", "pw-play", "pw-record", "pw-metadata",
-    "wpctl", "amixer", "omarchy", "omarchy-audio-tuning", "gh", "notify-send", "xdg-open",
+    "wpctl", "amixer", "pipewire", "omarchy", "omarchy-audio-tuning", "gh", "notify-send", "xdg-open",
 ))
 
 
@@ -39,7 +41,8 @@ class LiveSystemCall(AssertionError):
 def _refuse_live(args):
     argv = args if isinstance(args, (list, tuple)) else str(args).split()
     name = os.path.basename(str(argv[0])) if argv else ""
-    if name in LIVE_COMMANDS:
+    # Omaxian starts the follower itself, where upstream asks systemd to.
+    if name in LIVE_COMMANDS or any(str(item).endswith("loudness-tracker.py") for item in argv):
         raise LiveSystemCall(f"a test tried to run {list(argv)!r} on this machine; fake it instead")
 
 

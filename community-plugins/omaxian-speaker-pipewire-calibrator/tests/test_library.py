@@ -58,6 +58,7 @@ class LibraryTestCase(unittest.TestCase):
         self.data.mkdir(mode=0o700)
         self.config = root / "config"
         paths = {
+            "LIMITER_PROBE": root / "limiter_stereo.ttl",
             "DATA": self.data, "PROFILE": self.data / "active-profile.json",
             "PROPOSAL": self.data / "proposed-profile.json",
             "PREVIOUS_PROFILE": self.data / "previous-profile.json",
@@ -68,11 +69,13 @@ class LibraryTestCase(unittest.TestCase):
         }
         for name, value in paths.items():
             self.patch(name, value)
+        helper.LIMITER_PROBE.touch()
         self.activated = []
         if self.fake_activate:
             self.patch("activate_profile", lambda item: self.activated.append(item["created_at"]) or "live")
         self.patch("status_payload", lambda: {"library": helper.library_status(helper.load_profile(helper.PROFILE))})
-        for name in ("start_loudness_tracker", "stop_loudness_tracker", "archive_measurement"):
+        self.patch("require_pipewire", lambda: None)
+        for name in ("start_loudness_tracker", "idle_loudness_tracker", "archive_measurement"):
             self.patch(name, lambda *args, **options: None)
 
     def patch(self, name, value):
@@ -91,6 +94,32 @@ class LibraryTestCase(unittest.TestCase):
 
 
 class AddingAndPlayingTests(LibraryTestCase):
+    def test_worse_new_install_restores_the_comparable_checked_profile_once(self):
+        self.patch("VERIFICATION", self.data / "verification.json")
+        self.patch("HOST", self.config / "pipewire/host.conf")
+        first = profile("2026-11-01T10:00:00+00:00")
+        self.install(first)
+        baseline = dict(profile_created_at=first["created_at"], verdict="pass", score=81, stale=False, speaker_volume_db=-9)
+        helper.VERIFICATION.write_text(json.dumps(baseline))
+        new = profile("2026-11-02T10:00:00+00:00", gain=-3)
+        helper.install_profile(new)
+        pending = self.data / "pending-comparison.json"
+        self.assertTrue(pending.exists())
+        with mock.patch.object(helper, "compare_checks", return_value={"worse": True}, create=True):
+            result = helper.finish_check(new, {"verdict": "pass"})
+        self.assertTrue(result["restored"])
+        self.assertEqual(helper.load_profile(helper.PROFILE)["library_id"], first["library_id"])
+        self.assertEqual(helper.load_verification()["score"], 81)
+        self.assertFalse(pending.exists())
+        self.assertEqual(len(self.rows()), 2)
+
+    def test_mic_or_target_change_is_not_a_rollback_candidate(self):
+        old = profile("first")
+        for changed in (dict(microphone={"name": "usb"}), dict(voicing="warm"),
+                        dict(speaker={"name": "other"}), dict(imported={"name": "file"}),
+                        dict(measurement={"positions": {"order": ["center", "left", "right"]}})):
+            self.assertFalse(helper.comparable_profiles(old, dict(old, **changed)))
+
     def test_a_new_calibration_plays_and_the_one_before_stays_one_click_away(self):
         first = self.install(profile("2026-11-01T10:00:00+00:00"))
         second = self.install(profile("2026-11-02T10:00:00+00:00", gain=-3.0))
@@ -145,6 +174,16 @@ class AddingAndPlayingTests(LibraryTestCase):
         self.assertEqual([row["id"] for row in self.rows() if row["playing"]], [first])
         self.assertEqual(self.rows()[0]["id"], first)
 
+    def test_missing_limiter_leaves_the_playing_calibration_and_library_alone(self):
+        first = self.install(profile("2026-11-01T10:00:00+00:00"))
+        self.install(profile("2026-11-02T10:00:00+00:00", gain=-3.0))
+        before = helper.PROFILE.read_bytes(), helper.LIBRARY_INDEX.read_bytes()
+        helper.LIMITER_PROBE.unlink()
+        with self.assertRaisesRegex(SystemExit, "sudo apt install -y lsp-plugins-lv2"):
+            helper.library_play(first)
+        self.assertEqual(self.activated, [])
+        self.assertEqual((helper.PROFILE.read_bytes(), helper.LIBRARY_INDEX.read_bytes()), before)
+
     def test_playing_what_already_plays_changes_nothing(self):
         first = self.install(profile("2026-11-01T10:00:00+00:00"))
         result = helper.library_play(first)
@@ -170,6 +209,59 @@ class KeepingTests(LibraryTestCase):
         kept = [entry["id"] for entry in helper._prune(entries, oldest)]
         self.assertIn(oldest, kept)
         self.assertEqual(len(kept), 11)              # the ten most recent, and the one that plays
+
+    def test_shared_ones_are_kept_by_recency_too(self):
+        shared = [self.install(profile(f"2026-10-{day:02d}",
+                                       imported={"registry": f"2026-10-{day:02d}-r", "name": "x"}))
+                  for day in range(1, helper.LIBRARY_SHARED_KEEP + 3)]
+        self.assertEqual({row["id"] for row in self.rows()}, set(shared[-helper.LIBRARY_SHARED_KEEP:]))
+
+    def test_pinning_stops_at_a_number(self):
+        self.patch("LIBRARY_PINNED_MAX", 2)
+        ids = [self.install(profile(f"2026-11-{day:02d}T10:00:00+00:00")) for day in range(1, 4)]
+        helper.library_pin(ids[0], True)
+        helper.library_pin(ids[1], True)
+        helper.library_pin(ids[1], True)              # pinning a pinned one again is no new pin
+        with self.assertRaisesRegex(SystemExit, "pinned already"):
+            helper.library_pin(ids[2], True)
+
+    def test_an_older_list_past_the_limits_keeps_its_pins(self):
+        # Before the limits, shared and pinned calibrations were never capped,
+        # so an index can hold more rows than the status shows.
+        total = helper.LIBRARY_ROWS_LIMIT + 10
+        ids = [self.install(profile(f"2026-{1 + index // 28:02d}-{1 + index % 28:02d}",
+                                    imported={"registry": f"r-{index}", "name": "x"}))
+               for index in range(total)]
+        index = json.loads(helper.LIBRARY_INDEX.read_text())
+        known = {entry["id"] for entry in index["entries"]}
+        missing = [identifier for identifier in ids if identifier not in known]
+        # Put back what the prune took, as an old version would have kept it,
+        # and pin the oldest few.
+        for identifier in missing:
+            (helper.LIBRARY / f"{identifier}.json").write_text(json.dumps(
+                {**profile("2026-01-01", imported={"registry": identifier, "name": "x"}),
+                 "library_id": identifier}))
+        old = [{"id": identifier, "source": "shared", "registry": identifier, "pinned": True,
+                "added_at": "2025-01-01", "played_at": f"2025-01-{1 + position:02d}", "summary": {}}
+               for position, identifier in enumerate(missing)]
+        index["entries"] += old
+        index["entries"] += [{"id": f"{position:012x}", "source": "shared", "registry": None, "pinned": False,
+                              "added_at": "2024-01-01", "played_at": "2024-01-01", "summary": {}}
+                             for position in range(total)]
+        for entry in index["entries"][-total:]:
+            (helper.LIBRARY / f"{entry['id']}.json").write_text("{}")
+        helper.LIBRARY_INDEX.write_text(json.dumps(index))
+        self.assertGreater(len(helper.library_entries()), helper.LIBRARY_ROWS_LIMIT)
+        shown = {row["id"] for row in self.rows()}
+        self.assertLessEqual(len(shown), helper.LIBRARY_ROWS_LIMIT)
+        self.assertTrue({entry["id"] for entry in old} <= shown)
+        # The next change prunes the rest, deleting their files, and the pins stay.
+        self.install(profile("2026-12-01", imported={"registry": "r-new", "name": "x"}))
+        kept = {entry["id"] for entry in helper.library_entries()}
+        self.assertTrue({entry["id"] for entry in old} <= kept)
+        self.assertLessEqual(len(kept), helper.LIBRARY_SHARED_KEEP + len(old))
+        on_disk = {path.stem for path in helper.LIBRARY.glob("*.json") if path.stem != "index"}
+        self.assertEqual(on_disk, kept)
 
     def test_unpinned_and_deleted(self):
         first = self.install(profile("2026-11-01T10:00:00+00:00"))
@@ -206,11 +298,62 @@ class RefusalTests(LibraryTestCase):
             helper.library_play(first)
         self.assertEqual(self.activated, [])
 
-    def test_a_damaged_index_is_rebuilt_from_the_entries(self):
+    def test_a_damaged_index_stops_every_change_and_is_not_rewritten(self):
+        # Rebuilding over it would forget the pins, and the next prune would
+        # then delete calibrations that were pinned.
+        first = self.install(profile("2026-11-01T10:00:00+00:00"))
+        helper.library_pin(first, True)
+        self.install(profile("2026-11-02T10:00:00+00:00"))
+        helper.LIBRARY_INDEX.write_text("{ not json")
+        for change in (helper.library_entries, lambda: helper.library_pin(first, False),
+                       lambda: helper.library_add(profile("2026-11-03T10:00:00+00:00"))):
+            with self.assertRaises(helper.LibraryUnreadable):
+                change()
+        self.assertEqual(helper.LIBRARY_INDEX.read_text(), "{ not json")
+        self.assertEqual(self.rows(), [])
+
+    def test_the_status_says_why_the_list_is_empty(self):
+        self.install(profile("2026-11-01T10:00:00+00:00"))
+        helper.LIBRARY_INDEX.write_text("{ not json")
+        # Everything that asks the machine answers nothing.
+        self.patch("run", lambda *args, **options: mock.Mock(stdout=""))
+        for name in ("graph_kind", "vendor_trial_active", "vendor_export_status", "load_verification",
+                     "harmonic_bass_status", "loudness_running", "archived_microphones", "hardware_id",
+                     "shared_profiles", "status_registry", "unusable_microphones", "asahi_array_hidden",
+                     "measurement_support", "sink_description"):
+            self.patch(name, lambda *args, **options: None)
+        self.patch("unusable_microphones", lambda: [])
+        self.patch("compare_payload", lambda profile: {"bypass": False})
+        self.patch("STATUS_CACHE", self.data / "status.json")
+        payload = STATUS_PAYLOAD()
+        self.assertEqual(payload["library"], [])
+        self.assertIn("library/index.json", payload["libraryError"])
+
+    def test_moving_the_damaged_index_away_rebuilds_the_list(self):
         first = self.install(profile("2026-11-01T10:00:00+00:00"))
         second = self.install(profile("2026-11-02T10:00:00+00:00"))
         helper.LIBRARY_INDEX.write_text("{ not json")
-        self.assertEqual({entry["id"] for entry in helper.library_entries()}, {first, second})
+        helper.LIBRARY_INDEX.unlink()
+        self.assertEqual([entry["id"] for entry in helper.library_entries()], [second, first])
+
+    def test_an_empty_index_counts_as_none(self):
+        first = self.install(profile("2026-11-01T10:00:00+00:00"))
+        helper.LIBRARY_INDEX.write_text("")
+        self.assertEqual([entry["id"] for entry in helper.library_entries()], [first])
+
+    def test_a_rebuild_lists_every_calibration_the_most_recent_first(self):
+        # Ids are hashes, so the ones that sort first are any ones; files that
+        # are not calibrations are passed over.
+        ids = [self.install(profile(f"2026-{month:02d}-{day:02d}T10:00:00+00:00",
+                                    imported={"registry": f"2026-{month:02d}-{day:02d}-r", "name": "x"}))
+               for month in (9, 10) for day in range(1, 11)]
+        for index in range(helper.LIBRARY_SCAN_LIMIT // 8):
+            (helper.LIBRARY / f"leftover-{index}.tmp").write_text("")
+        helper.LIBRARY_INDEX.unlink()
+        rebuilt = [entry["id"] for entry in helper.library_entries()]
+        self.assertEqual(rebuilt, list(reversed(ids)))
+        self.assertEqual(self.rows()[0]["id"], ids[-1])
+        self.assertTrue(self.rows()[0]["playing"])
 
     def test_another_change_running_is_said_and_not_waited_for(self):
         import fcntl
@@ -219,6 +362,22 @@ class RefusalTests(LibraryTestCase):
         fcntl.flock(other, fcntl.LOCK_EX)          # as another process holding it
         with self.assertRaisesRegex(SystemExit, "Another change"):
             with helper.state_lock():
+                pass
+
+    def test_a_command_outlasts_the_volume_trackers_ramp(self):
+        import fcntl
+        import threading
+        other = os.open(helper.STATE_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, other)
+        fcntl.flock(other, fcntl.LOCK_EX)
+        release = threading.Timer(0.1, fcntl.flock, (other, fcntl.LOCK_UN))
+        release.start()
+        self.addCleanup(release.join)
+        with helper.state_lock(helper.COMMAND_LOCK_WAIT_SECONDS):
+            pass
+        fcntl.flock(other, fcntl.LOCK_EX)              # a long holder is still reported
+        with self.assertRaisesRegex(SystemExit, "Another change"):
+            with helper.state_lock(0.05):
                 pass
 
 
@@ -318,6 +477,14 @@ class SharedFileTests(LibraryTestCase):
         self.assertIn(measured, ids)
         self.assertEqual(json.loads((helper.LIBRARY / f"{measured}.json").read_text())["created_at"],
                          "2026-11-01T10:00:00+00:00")
+
+    def test_a_damaged_list_still_lists_the_files_in_downloads(self):
+        self.install(profile("2026-11-01T10:00:00+00:00"))
+        helper.export_profile()
+        helper.LIBRARY_INDEX.write_text("{ not json")
+        (row,) = helper.shared_profiles()
+        self.assertTrue(row["valid"])
+        self.assertFalse(row["in_library"])
 
     def test_downloads_without_shared_files_reads_nothing_from_the_list(self):
         self.patch("_library_known", lambda: self.fail("the list was read for an empty Downloads"))
@@ -454,7 +621,7 @@ class SwitchTests(LibraryTestCase):
         probe.write_text("")
         self.patch("LIMITER_PROBE", probe)
         self.patch("HOST", self.config / "pipewire/omarchy-speaker-tuning.conf")
-        self.patch("UNIT", self.config / "systemd/user/omarchy-speaker-tuning.service")
+        self.patch("require_pipewire", lambda: None)
         self.patch("run", lambda args, **options: subprocess.CompletedProcess(args, 0, "", ""))
         self.assertEqual(helper.install_profile(profile("2026-11-01T10:00:00+00:00")), "restart")
         self.assertEqual(self.steps, ["restart"])
@@ -483,7 +650,12 @@ class RestartTests(unittest.TestCase):
              mock.patch.object(helper, "run", fake_run), \
              mock.patch.object(helper, "calibration_sink_present", lambda: running), \
              mock.patch.object(helper, "wait_for_sink", lambda name, attempts=30: True), \
-             mock.patch.object(helper, "move_apps", lambda target: moved_all.append(target)):
+             mock.patch.object(helper, "move_apps", lambda target: moved_all.append(target)), \
+             mock.patch.object(helper, "require_pipewire", lambda: None), \
+             mock.patch.object(helper, "HOST", Path(__file__)), mock.patch.object(helper, "FRAGMENT", Path(__file__)), \
+             mock.patch.object(helper, "stop_tuning_host", lambda: None), \
+             mock.patch.object(helper, "_start_pipewire_host", lambda *args: None):
+            # Omaxian: the filter host is its own process, not a unit.
             helper.restart_tuning()
         return ran, moved_all
 

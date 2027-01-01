@@ -5,7 +5,7 @@ PipeWire filter-chain for the Omaxian bar.
 
 Port of
 [thefreshoffice/omarchy-speaker-calibrator](https://github.com/thefreshoffice/omarchy-speaker-calibrator)
-(upstream commit `0ce90c6`, v1.3.0).
+(upstream commit `700eac5`, v1.4.0).
 
 Plugin id: `omaxian-speaker-pipewire-calibrator`. **PipeWire only** (needs
 `pipewire` + `pipewire-pulse` + `wireplumber`). On PulseAudio, install
@@ -24,6 +24,7 @@ for the catalog install pattern.
 | Wayland clipboard helper | `xclip -selection clipboard` |
 | Floating terminal launcher | `omarchy-launch-floating-terminal-with-presentation` |
 | Plugin id `thefreshoffice.speaker-calibrator` | `omaxian-speaker-pipewire-calibrator` (module `omaxian.speaker-pipewire-calibrator`) |
+| The tracker service is restarted after an update and on failure | No service manager: the panel's status check restarts a stopped or outdated tracker |
 | Sink `omarchy_speaker_tuning` | `omaxian_speaker_pipewire_tuning` (avoids clash with the PulseAudio plugin) |
 
 Kept on purpose: native PipeWire live controls and the LV2 filter-chain graph.
@@ -34,7 +35,7 @@ names as “route via pactl” — ignore that for this tree.
 
 ```bash
 sudo apt install -y pipewire pipewire-pulse wireplumber \
-  python3-numpy python3-scipy lsp-plugins-lv2 pulseaudio-utils xclip
+  python3-numpy python3-scipy lsp-plugins-lv2 pulseaudio-utils xclip rtkit
 ```
 
 Confirm the session is PipeWire:
