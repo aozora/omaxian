@@ -24,8 +24,8 @@ PLUGIN_DIR="$HOME/.config/omarchy/plugins/omamail"
 I3_BINDS="$CONFIG_HOME/i3/config.d/99-omamail-default-mail.conf"
 
 VERSION="$(<"$ROOT/.omaxian-upstream-version")"
-SHA256_x86_64="fb3ce41b125516e87f5042bb0e215d81cd8b66939b704baf6237332ce3b241d3"
-SHA256_aarch64="647f5b8e263d44bda383b93d35863efd5311c25d68fbc4dac0b82eb7bae9d48f"
+SHA256_x86_64="59fc2809c90753d52406991c719f38e0de3b4c9159de056d65329b3e346b4145"
+SHA256_aarch64="52c2e010b8c2035b96dce6ffc590ec9ea223d1694471cab728ba26c825c11528"
 
 SKIP_APT=0
 PLUGIN=1

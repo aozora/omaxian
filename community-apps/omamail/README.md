@@ -3,8 +3,8 @@
 Native mail and calendar app for Gmail, Outlook, HEY, JMAP and IMAP mailboxes,
 with multiple accounts and keyboard navigation.
 
-Port of [huacnlee/omamail](https://github.com/huacnlee/omamail) **0.15.3**
-(upstream commit `df9b727`, full SHA in `.omaxian-upstream-commit`).
+Port of [huacnlee/omamail](https://github.com/huacnlee/omamail) **0.16.0**
+(upstream commit `344e579`, full SHA in `.omaxian-upstream-commit`).
 
 Since 0.13 Omamail is a standalone app built with
 [NSH](https://nsh.dev), not a shell plugin. This port installs upstream's Linux
