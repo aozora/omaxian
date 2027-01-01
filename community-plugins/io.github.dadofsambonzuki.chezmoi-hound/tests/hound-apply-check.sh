@@ -25,7 +25,16 @@ git init -q "$SRC" || exit 1
 XDG_RUNTIME_DIR=$WORK
 export XDG_RUNTIME_DIR
 
-mkdir -p "$WORK/bin"
+mkdir -p "$WORK/bin" "$WORK/home" "$WORK/runtime"
+chmod 700 "$WORK/runtime"
+export HOME="$WORK/home"
+export XDG_CONFIG_HOME="$WORK/home/.config"
+export XDG_RUNTIME_DIR="$WORK/runtime"
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL=/dev/null
+unset GIT_CONFIG GIT_CONFIG_SYSTEM GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE \
+      GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR \
+      GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS 2>/dev/null || true
 cat > "$WORK/bin/chezmoi" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$CALLS"
@@ -69,7 +78,7 @@ out=$(run --path missing.txt); rc=$?
 : > "$CALLS"
 run --path clean.txt >/dev/null
 if grep -q -- '--no-tty apply' "$CALLS"; then ok "every call is --no-tty (nothing can prompt)"; else no "every call is --no-tty (got: $(cat "$CALLS"))"; fi
-if grep -qE "apply /(home|root|Users)/[^ ]+$" "$CALLS"; then ok "each call names an absolute path under \$HOME"; else no "each call names an absolute path under \$HOME (got: $(cat "$CALLS"))"; fi
+if grep -qE "apply $HOME/[^ ]+$" "$CALLS"; then ok "each call names an absolute path under \$HOME"; else no "each call names an absolute path under \$HOME (got: $(cat "$CALLS"))"; fi
 if grep -qE '(^| )apply$' "$CALLS"; then no "no call applies the whole tree"; else ok "no call applies the whole tree"; fi
 if grep -q -- '--force' "$CALLS"; then no "nothing is forced"; else ok "nothing is forced"; fi
 

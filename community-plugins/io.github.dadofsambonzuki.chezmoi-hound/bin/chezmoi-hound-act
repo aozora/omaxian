@@ -3,11 +3,15 @@
 # do, behind the panel's two buttons.
 #
 #   chezmoi-hound-act commit [--source DIR] [--message TEXT | --message-file PATH]
+#       [--path TARGET]... [--repo-line 'XY PATH']...
 #       capture the edits this machine has made to managed targets into the
 #       source, commit them, and commit whatever else the source repo's own
 #       working tree is holding. A target deleted here is dropped from the
 #       source as well (`chezmoi forget`), because `add` cannot express a
-#       deletion and the count would otherwise never come down.
+#       deletion and the count would otherwise never come down. With --path and
+#       --repo-line naming the entries the panel showed before confirmation, only
+#       those are captured and staged: an entry that appeared after the reading
+#       is left for the next press, not committed unseen.
 #
 #   chezmoi-hound-act push [--source DIR] [git push args]
 #       push the commits the remote has not seen
@@ -117,6 +121,16 @@ while [ $# -gt 0 ]; do
             ;;
         --path=*)
             paths="${paths:-}${1#--path=}
+"
+            shift
+            ;;
+        --repo-line)
+            repolines="${repolines:-}${2:-}
+"
+            shift 2
+            ;;
+        --repo-line=*)
+            repolines="${repolines:-}${1#--repo-line=}
 "
             shift
             ;;
@@ -240,7 +254,9 @@ status_paths() {
 paths_now() {
     {
         status_paths
-        gitrepo status --porcelain 2>/dev/null | sed 's/^...//'
+        # `--untracked-files=all`: one line per untracked file, never a collapsed
+        # `?? dir/` that names a directory the commit would then sweep whole.
+        gitrepo status --porcelain --untracked-files=all 2>/dev/null | sed 's/^...//'
     } | sort -u | head -20
 }
 
@@ -256,7 +272,7 @@ paths_now() {
 drift_preview() {
     {
         status_paths | sed 's/^/edited here: /'
-        gitrepo status --porcelain 2>/dev/null | sed 's/^/in the repo: /'
+        gitrepo status --porcelain --untracked-files=all 2>/dev/null | sed 's/^/in the repo: /'
         printf '\n'
         { chez diff -x scripts 2>/dev/null; gitrepo diff HEAD 2>/dev/null; } | head -c 12000
     }
@@ -386,6 +402,16 @@ ai_run() {
     # ...and the agent's name, for the same reason: the mount table further down
     # is per-agent, and by the time it is built "$1" is a command line.
     in_ai=$1
+    # A per-run directory bound read-only into the sandbox: it carries the
+    # provider key (so the key never has to appear in bwrap/timeout argv) and,
+    # for the CLIs that take prompt content from a file, the private diff or
+    # prompt. Nothing here is passed as a command-line argument's value.
+    share=""
+    if [ -n "${work:-}" ]; then
+        share=$work/ai-share
+        mkdir -p "$share" 2>/dev/null || share=""
+        [ -n "$share" ] && chmod 700 "$share" 2>/dev/null || true
+    fi
     # Which credential the chosen agent's transport actually takes, named exactly.
     # A name-shaped filter is not a boundary: "the variables that look like a key"
     # copies whichever other integrations happen to sit beside the real one - the
@@ -405,6 +431,12 @@ ai_run() {
             if [ -n "$hp" ]; then
                 ai_key_env=$(printf '%s' "$hp" | tr 'a-z-' 'A-Z_')_API_KEY
             fi ;;
+    esac
+    # The provider name becomes an environment variable name; only a plain
+    # identifier is ever looked up, and the lookup itself is a direct printenv
+    # (never shell evaluation of the value or name).
+    case "$ai_key_env" in
+        *[!A-Za-z0-9_]*) ai_key_env="" ;;
     esac
     # And the command itself has to be resolved out here, before the sandbox
     # exists. The shell that presses Suggest finds some agents as a wrapper in
@@ -432,20 +464,38 @@ ai_run() {
     [ -n "$ai_exe" ] || ai_exe=$1
     ai_real=$(readlink -f "$ai_exe" 2>/dev/null || true)
     case "$1" in
+        # The whole brief - including the changed-path names - goes on the
+        # protected input path, never in argv where `ps`/proc could read it.
+        # These CLIs all read the prompt from stdin; the two that take a prompt
+        # from a private file use the read-only share below.
         claude)   ai_t=90
-                  set -- "$ai_exe" -p --tools '' "$(cat "$2")" ;;
-        codex)    set -- "$ai_exe" exec -s read-only --skip-git-repo-check "$(cat "$2")" ;;
+                  set -- "$ai_exe" -p --tools ''
+                  by_stdin=0
+                  by_stdin_join=1 ;;
+        codex)    set -- "$ai_exe" exec -s read-only --skip-git-repo-check -
+                  by_stdin=0
+                  by_stdin_join=1 ;;
         gemini)   ai_t=90
-                  set -- "$ai_exe" --approval-mode plan -p "$(cat "$2")" ;;
-        opencode) set -- "$ai_exe" run --agent plan "$(cat "$2")
-
-$(head -c 12000 "$3")" ;;
+                  set -- "$ai_exe" --approval-mode plan
+                  by_stdin=0
+                  by_stdin_join=1 ;;
+        opencode)
+                  # No message argument: with stdin piped, opencode reads the
+                  # whole prompt from stdin.
+                  set -- "$ai_exe" run --agent plan
+                  by_stdin=0
+                  by_stdin_join=1 ;;
         # -t todo is the toolset with no shell, no file access and no fetch. That
         # it really lacks them was measured, not assumed: asked to run `id -un`
         # and to write a file, it did neither and said so.
-        hermes)   set -- env -u HERMES_SESSION_SOURCE "$ai_exe" -t todo -z "$(cat "$2")
-
-$(head -c 12000 "$3")"
+        # The query is read from the bound file (--query-file), so the whole
+        # brief and the private diff are never in the process arguments where
+        # `ps`/proc could read them.
+        hermes)
+                  if [ -z "$share" ]; then printf 'HOUND-SUGGEST err=no private prompt file\n' >&2; return 1; fi
+                  { printf '%s\n\n' "$(cat "$in_brief")"; head -c 12000 "$in_drift"; } > "$share/query" 2>/dev/null || true
+                  chmod 600 "$share/query" 2>/dev/null || true
+                  set -- env -u HERMES_SESSION_SOURCE "$ai_exe" chat --query-file "$HOME/.hound-share/query" --oneshot -Q -t todo
                   by_stdin=0 ;;
         *)        set -- sh -c "$1"
                   by_stdin=0
@@ -623,14 +673,29 @@ HOUNDPLUGIN
     # was handed and installs nothing. The flag exists in hermes itself for exactly
     # this - a launch that must not install anything.
     [ "$in_ai" = hermes ] && env_opts="$env_opts --setenv HERMES_DISABLE_LAZY_INSTALLS 1"
+    keyname=""
     if [ -n "$ai_key_env" ]; then
-        eval "sandbox_value=\${$ai_key_env:-}"
-        [ -n "$sandbox_value" ] && env_opts="$env_opts --setenv $ai_key_env $sandbox_value"
+        key_value=$(printenv "$ai_key_env" 2>/dev/null) || key_value=""
+        if [ -n "$key_value" ] && [ -n "$share" ]; then
+            printf '%s' "$key_value" > "$share/key" 2>/dev/null || true
+            chmod 600 "$share/key" 2>/dev/null || true
+            keyname=$ai_key_env
+        fi
+        unset key_value
     fi
 
     # Network stays: the provider transport is the one thing the agent is here to
     # reach, and with the filesystem allowlisted and the environment cleared there
     # is nothing of the user's in reach to send through it.
+    if [ -n "$share" ] && [ -d "$share" ]; then
+        sandbox_opts="$sandbox_opts --ro-bind $share $HOME/.hound-share"
+    fi
+    if [ -n "$keyname" ]; then
+        # The credential reaches the agent through its own environment, read from
+        # the bound file by this tiny wrapper. It never appears in the bwrap or
+        # timeout argv, where any same-user process could read it via /proc.
+        set -- sh -c 'keyname=$1; shift; if [ -s "$HOME/.hound-share/key" ]; then v=$(cat "$HOME/.hound-share/key"); export "$keyname=$v"; fi; exec "$@"' sh "$keyname" "$@"
+    fi
     # shellcheck disable=SC2086
     set -- bwrap --die-with-parent --unshare-pid --unshare-uts --unshare-ipc \
            $env_opts \
@@ -640,7 +705,10 @@ HOUNDPLUGIN
     if [ "$by_stdin" = 1 ]; then
         timeout -k 2 "$ai_t" "$@" <"$in_drift"
     elif [ "$by_stdin_join" = 1 ]; then
-        { cat "$in_brief"; printf '\nChanges:\n'; head -c 12000 "$in_drift"; } | timeout -k 2 "$ai_t" "$@"
+        # The whole prompt: the brief (which carries the changed-path names and
+        # the untrusted-data fence) followed by the diff. It reaches the agent on
+        # stdin, so none of it is visible in the process arguments.
+        { cat "$in_brief"; cat "$in_drift"; } | timeout -k 2 "$ai_t" "$@"
     else
         timeout -k 2 "$ai_t" "$@"
     fi
@@ -750,6 +818,29 @@ case "$action" in
         # minutes old and this is the run that changes the tree.
         chez status 2>/dev/null >"$work/status"
 
+        # What the panel showed before the message entry opened: target paths in
+        # $HOME (--path) and the repo's own porcelain lines (--repo-line). When
+        # either is given, only those entries are captured and staged. The panel
+        # always passes both lists; a bare CLI `commit` passes none and keeps the
+        # whole-tree behaviour.
+        : >"$work/reviewed-paths"
+        : >"$work/reviewed-repo"
+        # The exact files this run staged from the reviewed list. A reviewed
+        # commit passes only these to `git commit --only`, so anything someone
+        # had already staged in the index but did not see in the panel cannot
+        # ride along into the commit and a later push.
+        : >"$work/commit-paths"
+        [ -n "${paths:-}" ] && printf '%s\n' "$paths" | sed '/^$/d' >"$work/reviewed-paths"
+        [ -n "${repolines:-}" ] && printf '%s\n' "$repolines" | sed '/^$/d' >"$work/reviewed-repo"
+        reviewed=0
+        if [ -s "$work/reviewed-paths" ] || [ -s "$work/reviewed-repo" ]; then
+            reviewed=1
+        fi
+        in_reviewed() { # file, value
+            [ -s "$1" ] || return 1
+            grep -Fxq -- "$2" "$1"
+        }
+
         while IFS= read -r line; do
             [ -n "$line" ] || continue
             [ "${#line}" -ge 4 ] || continue
@@ -760,6 +851,10 @@ case "$action" in
             esac
             path=${line#?? }
             [ -n "$path" ] || continue
+            if [ "$reviewed" = 1 ] && ! in_reviewed "$work/reviewed-paths" "$path"; then
+                printf 'left alone, not shown before confirming: %s\n' "$path" >>"$work/left"
+                continue
+            fi
 
             case "$col1$col" in
                 # Column 2 A means "chezmoi apply will create it": the source has
@@ -839,8 +934,36 @@ case "$action" in
         done <"$work/status"
 
         # The source repo's own tracked edits, e.g. a hook edited in the repo but
-        # not yet in $HOME.
-        gitrepo add -u >/dev/null 2>&1 || true
+        # not yet in $HOME. With a reviewed list from the panel only the lines it
+        # showed are staged; a tracked edit that appeared after the reading stays
+        # in the count for the next press rather than entering the commit unseen.
+        # Every path is bound literally (`--literal-pathspecs`): a reviewed name
+        # is a filename, not a Git pathspec, so a file called `*` or `:(glob)...`
+        # cannot sweep in anything else that happens to match it.
+        if [ "$reviewed" = 1 ]; then
+            gitrepo status --porcelain --untracked-files=all 2>/dev/null | while IFS= read -r line; do
+                case "$line" in
+                    '?? '*) continue ;;
+                esac
+                if in_reviewed "$work/reviewed-repo" "$line"; then
+                    p=${line#???}
+                    case "$p" in
+                        *" -> "*)
+                            if gitrepo --literal-pathspecs add -- "${p%% -> *}" "${p#* -> }" >/dev/null 2>&1; then
+                                printf '%s\n%s\n' "${p%% -> *}" "${p#* -> }" >>"$work/commit-paths"
+                            fi
+                            ;;
+                        *)
+                            if gitrepo --literal-pathspecs add -- "$p" >/dev/null 2>&1; then
+                                printf '%s\n' "$p" >>"$work/commit-paths"
+                            fi
+                            ;;
+                    esac
+                fi
+            done
+        else
+            gitrepo add -u >/dev/null 2>&1 || true
+        fi
 
         # And the untracked paths, named one at a time rather than swept in with
         # `-A`. They are already part of the count the panel showed - the check
@@ -851,17 +974,45 @@ case "$action" in
         # `-u` staged nothing, the commit said there was nothing to commit, and
         # the badge stayed at one however often the button was pressed. Naming
         # the paths keeps `-A`'s wider net - anything the source's ignore rules
-        # have not caught - out of a commit nobody looked at.
-        gitrepo status --porcelain 2>/dev/null | while IFS= read -r line; do
+        # have not caught - out of a commit nobody looked at. With a reviewed
+        # list, only the untracked lines the panel showed are staged: anything
+        # that appeared after the panel was drawn is reported and left out.
+        # `--untracked-files=all` expands an untracked directory to its files, so
+        # the panel shows and reviews each file. With plain porcelain a single
+        # `?? dir/` line would be faithful to the list and still let a private
+        # file written into that directory afterwards into the commit.
+        # `--literal-pathspecs` binds each reviewed name to that exact filename:
+        # without it `git add -- "$name"` reads a `*`, `?` or `:(...)` glob/magic
+        # in an untracked filename as a pathspec and can stage a private file
+        # that was never on the list.
+        gitrepo status --porcelain --untracked-files=all 2>/dev/null | while IFS= read -r line; do
             case "$line" in
-                '?? '*) gitrepo add -- "${line#???}" >/dev/null 2>&1 || true ;;
+                '?? '*)
+                    if [ "$reviewed" = 1 ] && ! in_reviewed "$work/reviewed-repo" "$line"; then
+                        printf 'left alone, not shown before confirming: %s\n' "${line#???}" >>"$work/left"
+                        continue
+                    fi
+                    if gitrepo --literal-pathspecs add -- "${line#???}" >/dev/null 2>&1; then
+                        printf '%s\n' "${line#???}" >>"$work/commit-paths"
+                    fi
+                    ;;
             esac
         done
 
-        if gitrepo diff --cached --quiet 2>/dev/null; then
+        commit_ready=1
+        if [ "$reviewed" = 1 ]; then
+            [ -s "$work/commit-paths" ] || commit_ready=0
+        elif gitrepo diff --cached --quiet 2>/dev/null; then
+            commit_ready=0
+        fi
+        if [ "$commit_ready" = 0 ]; then
             echo "nothing to commit: the source already matches \$HOME"
         else
-            printf 'staged %s file(s)\n' "$(gitrepo diff --cached --name-only | grep -c . )"
+            if [ "$reviewed" = 1 ]; then
+                printf 'staged %s file(s)\n' "$(sort -u "$work/commit-paths" | grep -c .)"
+            else
+                printf 'staged %s file(s)\n' "$(gitrepo diff --cached --name-only | grep -c . )"
+            fi
             # The panel's entry, or a file when a shell made quoting awkward.
             # An empty entry is left empty: --allow-empty-message commits the
             # blank the person chose, where substituting wording they did not
@@ -875,7 +1026,16 @@ case "$action" in
                 *[![:space:]]*) ;;
                 *) blank="--allow-empty-message" ;;
             esac
-            if printf '%s\n' "$message" | gitrepo commit -q $blank -F -; then
+            if [ "$reviewed" = 1 ]; then
+                # `--only` with the paths this run staged: the commit takes just
+                # those files and leaves anything else already in the index for
+                # its own commit.
+                printf '%s\n' "$message" | gitrepo --literal-pathspecs commit -q $blank -F - \
+                    --only --pathspec-from-file="$work/commit-paths"
+            else
+                printf '%s\n' "$message" | gitrepo commit -q $blank -F -
+            fi
+            if [ "$?" -eq 0 ]; then
                 subject=$(gitrepo log -1 --format='%s')
                 case "$subject" in
                     *[![:space:]]*) ;;
@@ -910,6 +1070,18 @@ case "$action" in
         work=$(mktemp -d "${TMPDIR:-/tmp}/chezmoi-hound-act.XXXXXX") || exit 0
         trap 'rm -rf "$work"' EXIT INT TERM
         ignorefile=$srcdir/.chezmoiignore
+        # The ignore file belongs to the source repository. Refuse to read or
+        # append through a symlink: `.chezmoiignore` pointing elsewhere would
+        # let the repository-only ignore action modify another user-writable
+        # file, or create the target of a dangling link.
+        if [ -L "$ignorefile" ]; then
+            echo "refusing to edit $ignorefile: it is a symlink"
+            exit 1
+        fi
+        if [ -e "$ignorefile" ] && [ ! -f "$ignorefile" ]; then
+            echo "refusing to edit $ignorefile: it is not a regular file"
+            exit 1
+        fi
         added=0
         kept=0
         : >"$work/added"

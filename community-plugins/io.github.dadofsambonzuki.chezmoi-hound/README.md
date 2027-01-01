@@ -2,7 +2,7 @@
 
 Dotfile drift in the Omaxian bar, for [chezmoi](https://www.chezmoi.io/). Port of
 [dadofsambonzuki/chezmoi-hound](https://github.com/dadofsambonzuki/chezmoi-hound)
-(upstream commit `0054c80`, plugin version `1.2.2`).
+(upstream commit `bb58183`, plugin version `1.2.12`).
 
 The bar shows a drive icon and one number: managed files edited in `$HOME`, plus uncommitted
 paths in the source repo, plus unpushed commits. The panel lists them and can
@@ -61,9 +61,6 @@ while nothing has drifted unless "show the count when everything is clean" is on
 - Asking for a suggestion sends the dotfile diff to the agent's provider. The
   agent runs in a `bubblewrap` sandbox with an empty home, its own credential
   and network access.
-- If that credential comes from an environment variable (such as
-  `ANTHROPIC_API_KEY`), upstream passes it on the `bwrap` command line, where
-  other local users can read it from the process list while the agent runs.
 
 ## Check
 
@@ -71,6 +68,8 @@ while nothing has drifted unless "show the count when everything is clean" is on
 sh community-plugins/io.github.dadofsambonzuki.chezmoi-hound/tests/hound-apply-check.sh
 # needs chezmoi; uses a throwaway $HOME
 sh community-plugins/io.github.dadofsambonzuki.chezmoi-hound/tests/hound-add-check.sh
+sh community-plugins/io.github.dadofsambonzuki.chezmoi-hound/tests/hound-commit-reviewed-check.sh
+sh community-plugins/io.github.dadofsambonzuki.chezmoi-hound/tests/hound-ignore-check.sh
 ```
 
 ## License

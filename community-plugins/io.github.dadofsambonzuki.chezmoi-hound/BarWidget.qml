@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 // Qualified, and only for the multi-line entry: an unqualified
 // QtQuick.Controls import would shadow the kit's own Button and TextField.
@@ -82,12 +83,21 @@ Panel {
   property int unpushed: 0
   property int total: 0
   property var detail: []
+  // The exact strings the reading delivered, never display-sanitised: these are
+  // what --path / --repo-line receive. detail/repoDetail above are only what the
+  // panel shows (plain() strips markup/control characters and truncates).
+  property var rawDetail: []
   property var commits: []
   property var repoDetail: []
+  property var rawRepoDetail: []
   property var recentCommits: []      // "<sha>  <subject>", newest first
   property var notes: []
   property string stamp: ""
   property string reportedSource: ""
+  // The exact source path the reading used; reportedSource above is its display
+  // form. Apply/Ignore confirmations freeze this so the action cannot follow a
+  // later change of the source-directory setting.
+  property string reportedSourceRaw: ""
   property string branchName: ""
   property string upstream: ""
   property string problem: ""
@@ -132,6 +142,15 @@ Panel {
   // The ignore confirm. It has no entry: the paths are already named under the
   // button, so the confirm says what will be written and nothing else.
   property bool ignoring: false       // the .chezmoiignore confirm is open
+  // The raw --path list captured when the ignore/apply confirm opened. A later
+  // reading cannot silently change or empty what that confirmation is for.
+  property var confirmedPaths: []
+  // The matching display strings, frozen with confirmedPaths so the panel names
+  // exactly the files that pressing the button will affect.
+  property var confirmedDetail: []
+  // The source directory the confirmed reading came from; Apply/Ignore use this
+  // snapshot rather than whatever the setting says when the button is pressed.
+  property string confirmedSource: ""
   // The apply confirm - same shape, same reason for asking: it is the only
   // action here that writes to $HOME.
   property bool applying: false       // the apply-the-source confirm is open
@@ -153,7 +172,8 @@ Panel {
     var lines = text.split("\n")
     var home = -1, repo = -1, unpushed = -1, total = -1
     var detail = [], commits = [], repoDetail = [], notes = [], recent = []
-    var src = "", branch = "", upstream = "", stamp = "", problem = ""
+    var rawDetail = [], rawRepoDetail = []
+    var src = "", rawSrc = "", branch = "", upstream = "", stamp = "", problem = ""
 
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i]
@@ -166,9 +186,19 @@ Panel {
       else if (key === "repo") repo = countOf(value)
       else if (key === "unpushed") unpushed = countOf(value)
       else if (key === "total") total = countOf(value)
-      else if (key === "file") { if (detail.length < 8) detail.push(plain(value)) }
+      else if (key === "file") {
+        if (detail.length < 10) {
+          detail.push(plain(value))
+          rawDetail.push(value)
+        }
+      }
       else if (key === "commit") { if (commits.length < 8) commits.push(plain(value)) }
-      else if (key === "repofile") { if (repoDetail.length < 8) repoDetail.push(plain(value)) }
+      else if (key === "repofile") {
+        if (repoDetail.length < 10) {
+          repoDetail.push(plain(value))
+          rawRepoDetail.push(value)
+        }
+      }
       else if (key === "recent") {
         // One record, three tabs: <sha> <when> <subject>.
         var parts = value.split("\t")
@@ -179,7 +209,7 @@ Panel {
       }
       else if (key === "note") { if (notes.length < 4) notes.push(plain(value)) }
       else if (key === "error") problem = plain(value)
-      else if (key === "source") src = plain(value)
+      else if (key === "source") { src = plain(value); rawSrc = value }
       else if (key === "branch") branch = plain(value)
       else if (key === "upstream") upstream = plain(value)
       else if (key === "stamp") stamp = value.substring(0, 32)
@@ -200,11 +230,14 @@ Panel {
     root.unpushed = unpushed
     root.total = total
     root.detail = detail
+    root.rawDetail = rawDetail
     root.commits = commits
     root.repoDetail = repoDetail
+    root.rawRepoDetail = rawRepoDetail
     root.recentCommits = recent
     root.notes = notes
     root.reportedSource = src
+    root.reportedSourceRaw = rawSrc
     root.branchName = branch
     root.upstream = upstream
     root.stamp = stamp
@@ -308,6 +341,7 @@ Panel {
   // what a click runs and one place that refreshes the badge afterwards.
   function runAction(what) {
     if (actionProc.running || root.running !== "") return
+    if ((what === "ignore" || what === "apply") && root.confirmedPaths.length === 0) return
     root.logLines = []
     root.result = ""
     root.resultText = ""
@@ -323,32 +357,50 @@ Panel {
       // One commit, named by its own sha: never a range, never a reflog word.
       args = ["undo", "--commit", root.undoSha]
     } else if (what === "ignore" || what === "apply") {
-      // The paths the panel is showing, named one at a time - both the answer
-      // that stops managing them and the answer that puts the source's version
-      // back. The script will fall back to whatever is drifting if it is given
-      // none, but the panel already knows which ones its button was pressed
-      // against, and a list the person can see before pressing is worth more
-      // than one it works out.
+      // The raw paths captured when the confirm opened, named one at a time -
+      // both the answer that stops managing them and the answer that puts the
+      // source's version back. They are the exact strings the reading delivered,
+      // not the display-sanitised detail; a later reading cannot change them.
       args = [what]
-      for (var i = 0; i < root.detail.length; i++) {
-        var p = String(root.detail[i]).replace(/^\s+/, "")
+      for (var i = 0; i < root.confirmedPaths.length; i++) {
+        var p = String(root.confirmedPaths[i])
         if (p !== "") args.push("--path", p)
       }
     } else {
       args = ["commit"]
+      // What the panel is showing, named one at a time: the drift targets and the
+      // source repo's own uncommitted lines (raw, not display-cleaned). The script
+      // stages only these, so a source file that appeared after the panel was
+      // drawn (the source tree is writable by anything here) cannot enter a commit
+      // the person confirmed from a stale list - it is reported and left for the
+      // next press.
+      for (var j = 0; j < root.rawDetail.length; j++) {
+        var hp = String(root.rawDetail[j])
+        if (hp !== "") args.push("--path", hp)
+      }
+      for (var k = 0; k < root.rawRepoDetail.length; k++) {
+        var rl = String(root.rawRepoDetail[k])
+        if (rl !== "") args.push("--repo-line", rl)
+      }
       if (root.lastMessage !== "") args.push("--message", root.lastMessage)
+    }
+    var actionSource
+    if (what === "ignore" || what === "apply") {
+      actionSource = root.confirmedSource
     }
     // 180s: capturing a large tree can take a while, and a half-captured tree
     // abandoned by a timeout is worse than a slow button.
-    actionProc.command = withSource(["/usr/bin/timeout", "-k", "2", "180", root.actScript].concat(args))
+    actionProc.command = withSource(["/usr/bin/timeout", "-k", "2", "180", root.actScript].concat(args), actionSource)
     actionProc.running = true
   }
 
   // The source argument is appended in exactly one place, so no call can forget
-  // it and read a different tree than the badge is showing.
-  function withSource(args) {
+  // it and read a different tree than the badge is showing. Apply/Ignore pass
+  // the source directory frozen at confirmation instead of the live setting.
+  function withSource(args, sourceOverride) {
     var out = [].concat(args)
-    if (root.sourceDir !== "") out.push("--source", root.sourceDir)
+    var src = sourceOverride === undefined ? root.sourceDir : String(sourceOverride)
+    if (src !== "") out.push("--source", src)
     return out
   }
 
@@ -406,19 +458,29 @@ Panel {
   // happens on the second press. Nothing moves in $HOME either way - this adds
   // lines to the source's .chezmoiignore, which is why the confirm says so.
   function askIgnore() {
-    if (root.running !== "" || actionProc.running || root.detail.length === 0) return
+    root.confirmedPaths = []
+    root.confirmedDetail = []
+    root.confirmedSource = ""
+    if (root.running !== "" || actionProc.running || root.rawDetail.length === 0) return
     root.asking = false
     root.applying = false
     root.undoRow = ""
+    root.confirmedPaths = root.rawDetail.slice()
+    root.confirmedDetail = root.detail.slice()
+    root.confirmedSource = root.reportedSourceRaw !== "" ? root.reportedSourceRaw : root.sourceDir
     root.ignoring = true
   }
 
   function cancelIgnore() {
     root.ignoring = false
+    root.confirmedPaths = []
+    root.confirmedDetail = []
+    root.confirmedSource = ""
   }
 
   function runIgnore() {
     root.ignoring = false
+    if (root.confirmedPaths.length === 0) return
     root.runAction("ignore")
   }
 
@@ -429,19 +491,29 @@ Panel {
   // a target that has changed since it last wrote it, and the script reports
   // those paths rather than overwriting them.
   function askApply() {
-    if (root.running !== "" || actionProc.running || root.detail.length === 0) return
+    root.confirmedPaths = []
+    root.confirmedDetail = []
+    root.confirmedSource = ""
+    if (root.running !== "" || actionProc.running || root.rawDetail.length === 0) return
     root.asking = false
     root.ignoring = false
     root.undoRow = ""
+    root.confirmedPaths = root.rawDetail.slice()
+    root.confirmedDetail = root.detail.slice()
+    root.confirmedSource = root.reportedSourceRaw !== "" ? root.reportedSourceRaw : root.sourceDir
     root.applying = true
   }
 
   function cancelApply() {
     root.applying = false
+    root.confirmedPaths = []
+    root.confirmedDetail = []
+    root.confirmedSource = ""
   }
 
   function runApply() {
     root.applying = false
+    if (root.confirmedPaths.length === 0) return
     root.runAction("apply")
   }
 
@@ -578,7 +650,7 @@ Panel {
       text: root.countText()
       // One colour whether or not there is anything to report: a dimmed zero
       // read as a different kind of number rather than as "nothing to do".
-      color: Color.foreground
+      color: Commons.Color.foreground
       font.family: root.bar ? root.bar.fontFamily : Style.font.family
       font.pixelSize: Style.font.body
       renderType: Text.NativeRendering
@@ -930,7 +1002,7 @@ Panel {
             }
 
             Repeater {
-              model: root.detail
+              model: root.confirmedDetail
               Text {
                 width: parent.width
                 textFormat: Text.PlainText
@@ -947,7 +1019,7 @@ Panel {
               width: parent.width
               textFormat: Text.PlainText
               text: "Goes in the source's .chezmoiignore, so chezmoi stops managing "
-                + "and counting " + root.plural(root.detail.length, "path") + ". Nothing in "
+                + "and counting " + root.plural(root.confirmedDetail.length, "path") + ". Nothing in "
                 + "your home is deleted, moved or changed, and the edit to .chezmoiignore "
                 + "is itself uncommitted until you capture it."
               color: root.bar.foreground
@@ -961,7 +1033,7 @@ Panel {
               spacing: Style.space(8)
 
               Button {
-                text: "Add " + root.plural(root.detail.length, "path") + " to .chezmoiignore"
+                text: "Add " + root.plural(root.confirmedDetail.length, "path") + " to .chezmoiignore"
                 foreground: root.bar.foreground
                 fontFamily: root.bar.fontFamily
                 fontSize: Style.font.bodySmall
@@ -1003,7 +1075,7 @@ Panel {
             }
 
             Repeater {
-              model: root.detail
+              model: root.confirmedDetail
               Text {
                 width: parent.width
                 textFormat: Text.PlainText
@@ -1019,7 +1091,7 @@ Panel {
             Text {
               width: parent.width
               textFormat: Text.PlainText
-              text: "Puts the source's version of " + root.plural(root.detail.length, "that path")
+              text: "Puts the source's version of " + root.plural(root.confirmedDetail.length, "that path")
                 + " back in your home. This is how drift clears for a file chezmoi generates "
                 + "itself, which cannot be captured and should not be ignored. A path you have "
                 + "edited since chezmoi last wrote it is left alone and reported, never "
@@ -1035,7 +1107,7 @@ Panel {
               spacing: Style.space(8)
 
               Button {
-                text: "Apply " + root.plural(root.detail.length, "path") + " from the source"
+                text: "Apply " + root.plural(root.confirmedDetail.length, "path") + " from the source"
                 foreground: root.bar.foreground
                 fontFamily: root.bar.fontFamily
                 fontSize: Style.font.bodySmall
@@ -1278,8 +1350,8 @@ Panel {
 
             background: BorderSurface {
               id: messageBorder
-              color: Style.controlFill(messageField.activeFocus, messageField.hovered, root.bar.foreground, Color.accent)
-              borderSpec: Border.controlSpec(messageField.activeFocus ? "focus" : (messageField.hovered ? "hover-cursor" : "normal"), root.bar.foreground, Color.accent)
+              color: Style.controlFill(messageField.activeFocus, messageField.hovered, root.bar.foreground, Commons.Color.accent)
+              borderSpec: Border.controlSpec(messageField.activeFocus ? "focus" : (messageField.hovered ? "hover-cursor" : "normal"), root.bar.foreground, Commons.Color.accent)
               radius: Style.cornerRadius
             }
 
@@ -1305,7 +1377,7 @@ Panel {
               placeholderText: "say what this commit does"
               wrapMode: TextEdit.Wrap
               color: root.bar.foreground
-              selectionColor: Style.selectionFillFor(root.bar.foreground, Color.accent)
+              selectionColor: Style.selectionFillFor(root.bar.foreground, Commons.Color.accent)
               selectedTextColor: root.bar.foreground
               placeholderTextColor: Qt.darker(root.bar.foreground, 1.6)
               font.family: root.bar.fontFamily
