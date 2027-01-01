@@ -82,8 +82,8 @@ Models::Models(const QString &stateDirectory, const QString &keyPath, const QStr
         if (!m_chosen.isEmpty()) {
             QSettings().setValue("model", m_chosen);
             m_chosen.clear();
-            reload();
         }
+        reload();
         emit changed();
     });
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -272,6 +272,45 @@ Models::Discovery Models::discover(const QJsonObject &status, const QJsonArray &
     found.state = "none";
     found.reason = reason;
     return found;
+}
+
+Models::Upscaler Models::upscalerFrom(const QJsonObject &models, const QJsonArray &list) {
+    const QList<QPair<QString, QString>> states{{"active", "ready"}, {"activating", "starting"}, {"installing", "installing"}};
+    Upscaler found;
+    qsizetype foundRank = states.size() + 1;
+    for (auto it = models.begin(); it != models.end(); ++it) {
+        const QJsonObject row = it.value().toObject();
+        if (row.value("kind").toString() != "upscale")
+            continue;
+        qsizetype rank = 0;
+        while (rank < states.size() && states[rank].first != row.value("unit").toString())
+            ++rank;
+        // One being set up runs a moment before the engine says where: still starting.
+        if (rank == 0 && row.value("endpoint").toString().isEmpty())
+            rank = 1;
+        if (rank >= foundRank)
+            continue;
+        foundRank = rank;
+        const QString error = plainError(row.value("error").toString());
+        const QString state = rank == states.size() ? "installed" : states[rank].second;
+        found = {it.key(), row.value("name").toString(it.key()), state == "installing" && !error.isEmpty() ? "failed" : state,
+                 row.value("endpoint").toString(), error};
+    }
+    if (!found.id.isEmpty())
+        return found;
+    for (const QJsonValue &value : list) {
+        const QJsonObject row = value.toObject();
+        if (row.value("kind").toString() == "upscale" && row.value("available").toBool() && (found.id.isEmpty() || row.value("best").toBool()))
+            found = {row.value("id").toString(), row.value("name").toString(), "offer", {}, {}};
+    }
+    return found;
+}
+
+void Models::wakeUpscaler() {
+    if (m_upscaler.state == "installed")
+        run({"start", "--make-room", m_upscaler.id});
+    else if (m_upscaler.state == "offer" || m_upscaler.state == "failed")
+        run({"use", m_upscaler.id, "--detach"});
 }
 
 Models::Memory Models::parseMeminfo(const QByteArray &meminfo) {
@@ -818,6 +857,7 @@ void Models::reload() {
     status.insert("models", models);
     const QJsonArray list = readJson(m_directory + "/list.json").array();
     m_list = list;
+    const Upscaler upscaler = upscalerFrom(models, list);
     Discovery found = discover(status, list, !m_command.isEmpty(), preferred);
     // A model blocked by others names those it would stop to fit, once
     // there's memory to tell by; the engine decided it as a model last
@@ -866,8 +906,9 @@ void Models::reload() {
         || found.music != m_found.music || found.vocals != m_found.vocals
         || found.setupPhase != m_found.setupPhase || found.doneBytes != m_found.doneBytes || found.totalBytes != m_found.totalBytes
         || found.rateBytes != m_found.rateBytes || found.startedMs != m_found.startedMs || found.loadSeconds != m_found.loadSeconds
-        || found.firstStart != m_found.firstStart || settingUp != m_settingUp || found.offers != m_found.offers) {
+        || found.firstStart != m_found.firstStart || settingUp != m_settingUp || found.offers != m_found.offers || upscaler != m_upscaler) {
         m_found = found;
+        m_upscaler = upscaler;
         m_settingUp = settingUp;
         emit changed();
     }
