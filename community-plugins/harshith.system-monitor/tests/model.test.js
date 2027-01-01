@@ -75,6 +75,10 @@ test("discovery parser maps sensor probe output into runtime paths", () => {
     gpuTempPath: "",
     gpuVramUsedPath: "",
     gpuVramTotalPath: "",
+    gpuGttUsedPath: "",
+    gpuGttTotalPath: "",
+    gpuNvidiaUuid: "",
+    gpuNvidiaVramTotal: -1,
     devices: ["nvme0n1", "sda"],
     platformSensors: [],
     fans: []
@@ -88,15 +92,64 @@ test("discovery parser captures gpu sensor paths alongside cpu and disks", () =>
     "gpu_busy\t/sys/class/drm/card1/device/gpu_busy_percent",
     "gpu_temp\t/sys/class/drm/card1/device/hwmon/hwmon1/temp1_input",
     "gpu_vram_used\t/sys/class/drm/card1/device/mem_info_vram_used",
-    "gpu_vram_total\t/sys/class/drm/card1/device/mem_info_vram_total"
+    "gpu_vram_total\t/sys/class/drm/card1/device/mem_info_vram_total",
+    "gpu_gtt_used\t/sys/class/drm/card1/device/mem_info_gtt_used",
+    "gpu_gtt_total\t/sys/class/drm/card1/device/mem_info_gtt_total"
   ].join("\n")
   const parsed = Model.parseDiscovery(raw)
   assert.equal(parsed.gpuBusyPath, "/sys/class/drm/card1/device/gpu_busy_percent")
   assert.equal(parsed.gpuTempPath, "/sys/class/drm/card1/device/hwmon/hwmon1/temp1_input")
   assert.equal(parsed.gpuVramTotalPath, "/sys/class/drm/card1/device/mem_info_vram_total")
+  assert.equal(parsed.gpuGttUsedPath, "/sys/class/drm/card1/device/mem_info_gtt_used")
+  assert.equal(parsed.gpuGttTotalPath, "/sys/class/drm/card1/device/mem_info_gtt_total")
   assert.deepEqual(parsed.devices, ["nvme0n1"])
   assert.deepEqual(parsed.platformSensors, [])
   assert.deepEqual(parsed.fans, [])
+})
+
+test("discovery parser maps gtt paths on their own, without vram counters", () => {
+  const raw = [
+    "gpu_busy\t/sys/class/drm/card0/device/gpu_busy_percent",
+    "gpu_gtt_used\t/sys/class/drm/card0/device/mem_info_gtt_used",
+    "gpu_gtt_total\t/sys/class/drm/card0/device/mem_info_gtt_total"
+  ].join("\n")
+  const parsed = Model.parseDiscovery(raw)
+  assert.equal(parsed.gpuVramUsedPath, "")
+  assert.equal(parsed.gpuVramTotalPath, "")
+  assert.equal(parsed.gpuGttUsedPath, "/sys/class/drm/card0/device/mem_info_gtt_used")
+  assert.equal(parsed.gpuGttTotalPath, "/sys/class/drm/card0/device/mem_info_gtt_total")
+})
+
+test("discovery parser captures a stable NVIDIA UUID", () => {
+  assert.equal(Model.parseDiscovery("gpu_nvidia_uuid\tGPU-aabb-1234\n").gpuNvidiaUuid, "GPU-aabb-1234")
+  assert.equal(Model.parseDiscovery("gpu_nvidia_vram_total\t8589934592\n").gpuNvidiaVramTotal, 8589934592)
+})
+
+test("NVIDIA samples convert MiB to bytes and keep zero readings", () => {
+  assert.deepEqual(Model.parseNvidiaGpu(" 37, 52, 1024.5\n", true), {
+    percent: 37, temperature: 52, vramUsed: 1024.5 * 1048576
+  })
+  assert.deepEqual(Model.parseNvidiaGpu("0, 0, 0", true), {
+    percent: 0, temperature: 0, vramUsed: 0
+  })
+  assert.equal(Model.parseNvidiaGpu("110, 50", false).percent, 100)
+  assert.deepEqual(Model.parseNvidiaGpu("5, 41", false), { percent: 5, temperature: 41, vramUsed: -1 })
+})
+
+test("unsupported NVIDIA fields leave other readings available", () => {
+  assert.deepEqual(Model.parseNvidiaGpu("[Not Supported], N/A, 256", true), {
+    percent: -1, temperature: -1, vramUsed: 256 * 1048576
+  })
+  assert.deepEqual(Model.parseNvidiaGpu("12, 42, [N/A]", true), {
+    percent: 12, temperature: 42, vramUsed: -1
+  })
+})
+
+test("failed, incomplete, or malformed NVIDIA samples never report idle", () => {
+  const missing = { percent: -1, temperature: -1, vramUsed: -1 }
+  for (const raw of [undefined, "", "NVIDIA-SMI has failed", "3, 40", "-1, NaN, Infinity", ", , "]) {
+    assert.deepEqual(Model.parseNvidiaGpu(raw, true), missing)
+  }
 })
 
 test("discovery parser captures macsmc fan records with bounds", () => {
@@ -163,6 +216,8 @@ test("gpu percent parser clamps to the 0-100 band and rejects missing readings",
 
 test("byte counter parser distinguishes zero from unavailable", () => {
   assert.equal(Model.parseByteCount("17095983104"), 17095983104)
+  // sysfs counters such as mem_info_gtt_total end in a newline.
+  assert.equal(Model.parseByteCount("17179869184\n"), 17179869184)
   assert.equal(Model.parseByteCount("0"), 0)
   assert.equal(Model.parseByteCount(""), -1)
   assert.equal(Model.parseByteCount("nope"), -1)
@@ -238,7 +293,7 @@ test("manifest describes a public bar widget with configurable thresholds", () =
   const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"))
   assert.equal(manifest.schemaVersion, 1)
   assert.equal(manifest.id, "harshith.system-monitor")
-  assert.equal(manifest.version, "1.5.3")
+  assert.equal(manifest.version, "1.6.0")
   assert.equal(manifest.license, "MIT")
   assert.equal(manifest.homepage, "https://github.com/Harshith292002/omarchy-system-monitor")
   assert.equal(manifest.barWidget.defaultSection, "right")

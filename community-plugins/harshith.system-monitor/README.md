@@ -3,7 +3,7 @@
 A low-overhead dashboard for the Omaxian bar. Reads Linux metrics from `/proc`
 and `/sys` — no background daemon or telemetry. Port of
 [Harshith292002/omarchy-system-monitor](https://github.com/Harshith292002/omarchy-system-monitor)
-(upstream commit `2cbbbcc`, plugin version `1.5.3`).
+(upstream commit `5cd3675`, plugin version `1.6.0`).
 
 Plugin id: `harshith.system-monitor` (unchanged). Optional — not installed by
 `./deploy.sh`. See [`../README.md`](../README.md) for the catalog install
@@ -27,7 +27,7 @@ couplings). One runtime delta:
 
 - Adaptive bar widget that can show CPU, memory, GPU, Temp, or both
 - Expandable dashboard for CPU, RAM, temperature, load, and uptime
-- GPU utilization, temperature, and VRAM, with per-sensor vendor fallbacks
+- GPU utilization, temperature, VRAM, and GTT, with per-sensor vendor fallbacks
 - Apple Silicon (Asahi) sensors, fans, and heatpipe watts when present
 - Two-minute CPU, memory, and GPU history with per-core utilization
 - Mirrored network throughput history on a shared scale
@@ -41,7 +41,7 @@ couplings). One runtime delta:
 
 ## Dependencies
 
-`bash` and `df` (standard). Optional: `btop` (or `htop` via `sysmon.sh`) for
+`bash`, `df`, and `stdbuf` (standard). NVIDIA cards also use `nvidia-smi`. Optional: `btop` (or `htop` via `sysmon.sh`) for
 middle-click / `B`.
 
 ## Install
@@ -96,11 +96,11 @@ intervals, warning/critical thresholds, network interface).
 | Network throughput | `/proc/net/route`, `/proc/net/dev` |
 | Disk throughput | `/proc/diskstats` and `/sys/class/block` |
 | CPU temperature | `/sys/class/hwmon` (`coretemp`, `k10temp`, or `zenpower`) |
-| GPU load, temperature, and VRAM | `/sys/class/drm/card*/device` |
+| GPU load, temperature, VRAM, and GTT | `/sys/class/drm/card*/device`, or `nvidia-smi` for NVIDIA |
 | Filesystem capacity | `df -P -k -l -T` |
 
-NVIDIA proprietary cards are unsupported (no sysfs hwmon without spawning
-`nvidia-smi` every sample). See upstream README for the per-driver matrix.
+NVIDIA readings need NVIDIA's driver with a working `nvidia-smi`; one process
+stays running while monitoring. See upstream README for the per-driver matrix.
 
 ## Development
 
