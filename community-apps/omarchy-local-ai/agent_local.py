@@ -3032,7 +3032,7 @@ def device_lines(runtime, gpu):
   return lines
 
 
-def render_container(rid, recipe, runtime, variant, roles, gpu, fileset):
+def render_container(rid, recipe, runtime, variant, roles, gpu, fileset, voice_variant=False):
   """The model's unit as a JSON spec for omaxian_units' supervisor: the `podman run` flags the
   Quadlet's typed fields became, the health probe, the restart policy and the status hooks."""
   for value in (rid, recipe.get("name", "")):
@@ -3106,6 +3106,8 @@ def render_container(rid, recipe, runtime, variant, roles, gpu, fileset):
       "stopped": [sys.executable, ENTRY, "status", "--write", "--stopped", rid],
     },
   }
+  if voice_variant:
+    spec["voice_variant"] = True
   return json.dumps(spec, indent=2) + "\n"
 
 
@@ -6375,13 +6377,17 @@ def _start(args, catalog, profile):
       before_ram, before_gpu = check_headroom(variant, gpu)
     if manifest.get("image"):
       ensure_image(manifest["image"])
-    voice_setup = "# Running a Voice memory variant\n"
-    if variant != manifest["variant"] or _read(quadlet_path(rid)).startswith(voice_setup):
+    # The unit is JSON, so a reduced variant is marked inside it. Earlier ports put a comment line
+    # above the JSON, which the supervisor couldn't load; those are rewritten too.
+    unit_text = _read(quadlet_path(rid))
+    reduced_unit = '"voice_variant": true' in unit_text or unit_text.startswith("# Running a Voice memory variant")
+    if variant != manifest["variant"] or reduced_unit:
       require_idle_voice_unit(rid)
       container = render_container(rid, manifest["recipe"], manifest["runtime"], variant,
-                                   manifest["roles"], gpu, manifest["fileset"])
+                                   manifest["roles"], gpu, manifest["fileset"],
+                                   voice_variant=variant != manifest["variant"])
       # Keep the live unit's variant for systemd restarts. The next text start restores the saved setup.
-      write_unit_files(rid, (voice_setup if variant != manifest["variant"] else "") + container)
+      write_unit_files(rid, container)
     write_pair_setup(dict(manifest, variant=variant))
   except LocalError as error:
     record_error(rid, error.short)

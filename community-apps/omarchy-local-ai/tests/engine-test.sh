@@ -3147,7 +3147,7 @@ with patch.object(a, "resolve_model", return_value=installed), patch.object(a, "
      patch.object(a, "clear_error"), patch.object(a, "evict_idle_weights"), patch.object(a, "repair_unit_hooks"), \
      patch.object(a, "free_memory", return_value=(60, 50)) as available, patch.object(a, "reclaim_page_cache"), \
      patch.object(a, "write_status"), patch.object(a, "systemctl", return_value=SimpleNamespace(returncode=0)), \
-     patch.object(a, "render_container", side_effect=["compact unit", "saved unit"]) as render, \
+     patch.object(a, "render_container", side_effect=['{"voice_variant": true}', "saved unit"]) as render, \
      patch.object(a, "write_unit_files") as write_unit, patch.object(a, "write_atomic") as save, \
      patch.object(a, "warm_up"), patch.object(a, "ensure_key"):
   check("Voice starts the installed Inkling with its smaller same-context variant at 60/50 GiB",
@@ -3159,6 +3159,27 @@ with patch.object(a, "resolve_model", return_value=installed), patch.object(a, "
     check("The next text start renders the saved Inkling variant again",
           a._start(SimpleNamespace(recipe="voice-model"), brain_catalog, inkling_profile) == 0
           and render.call_args.args[3] == saved and write_unit.call_args.args[1] == "saved unit")
+# Omaxian: the unit is a JSON spec the supervisor loads, so the reduced-variant mark has to live inside it.
+voice_unit = a.quadlet_path("voice-model")
+real_install = dict(installed, fileset="b" * 16, roles={"model": "model"})
+with patch.object(a, "resolve_model", return_value=real_install), patch.object(a, "unit_active", return_value=False), \
+     patch.object(a, "unit_props", return_value={"ActiveState": "inactive"}), patch.object(a, "stop_requested", return_value=False), \
+     patch.object(a, "clear_error"), patch.object(a, "evict_idle_weights"), patch.object(a, "repair_unit_hooks"), \
+     patch.object(a, "free_memory", return_value=(60, 50)) as available, patch.object(a, "reclaim_page_cache"), \
+     patch.object(a, "write_status"), patch.object(a, "systemctl", return_value=SimpleNamespace(returncode=0)), \
+     patch.object(a, "ensure_network"), patch.object(a, "warm_up"), patch.object(a, "ensure_key"):
+  a._start(voice_reuse, brain_catalog, inkling_profile)
+  compact_spec = a.omaxian_units._read_json(voice_unit)
+  check("the supervisor can load a reduced Voice variant's unit", compact_spec.get("name") == a.unit_base("voice-model"), a._read(voice_unit)[:80])
+  available.return_value = (90, 70)
+  a._start(SimpleNamespace(recipe="voice-model"), brain_catalog, inkling_profile)
+  saved_spec = a.omaxian_units._read_json(voice_unit)
+  check("the next text start replaces the reduced unit", saved_spec.get("name") == compact_spec.get("name") and not saved_spec.get("voice_variant"))
+  # Units an earlier port wrote with a comment line above the JSON are rewritten too.
+  a.write_atomic(voice_unit, "# Running a Voice memory variant\n" + a._read(voice_unit) + "\n")
+  a._start(SimpleNamespace(recipe="voice-model"), brain_catalog, inkling_profile)
+  check("a unit left unreadable by the old comment line is rewritten", bool(a.omaxian_units._read_json(voice_unit)))
+os.unlink(voice_unit)
 with patch.object(a, "systemctl", return_value=SimpleNamespace(returncode=1)), \
      patch.object(a.omaxian_units, "run_transient", return_value=SimpleNamespace(returncode=0, stdout="", stderr="")) as detach_voice:
   result = a.detach_use("voice-model", SimpleNamespace(for_voice=True, voice_requested_ms=1_000, ctx=None, gpu=None, seed=None), recipe)
