@@ -5,7 +5,7 @@ device-specific settings (exposure, focus, color, framing, and more).
 
 Catalog copy of
 [kristoferlund/omarchy-webcam](https://github.com/kristoferlund/omarchy-webcam)
-(upstream commit `84068f8`, plugin version `0.2.0`).
+(upstream commit `002c118`, plugin version `0.2.1`).
 
 Plugin id: `io.github.kristoferlund.webcam` (unchanged). Optional — not installed
 by `./deploy.sh`. See [`../README.md`](../README.md).
@@ -35,7 +35,7 @@ shebang (Omaxian helper style); behaviour matches upstream.
 - Exposure, image, color, focus, framing, and device-specific groups
 - Sliders, toggles, menus, action buttons, and raw value fields
 - Read-only, inactive, grabbed, private, and compound controls
-- Camera-reported default values
+- Camera-reported default values, restorable all at once
 - Persistent device selection
 
 Metadata-only `/dev/videoN` nodes are excluded. Multiple capture nodes from the
