@@ -104,3 +104,10 @@ There is no `omarchy font` command. UI size is Settings → Appearance
 (`[font] base-size` in `~/.config/omarchy/shell.toml`). The bar needs a Nerd
 Font (JetBrains Mono is the default). Window titles: `$i3_fonts` in
 `~/.config/i3/config.d/01_theme.conf`.
+
+`monospace` resolves to JetBrainsMono Nerd Font through the shipped fontconfig
+alias `omaxian/.config/fontconfig/conf.d/50-omaxian.conf` (deployed to
+`~/.config/fontconfig/conf.d/`). To choose another system font, write
+`~/.config/fontconfig/fonts.conf` (loaded after `conf.d`, so it wins) or edit
+the deployed `50-omaxian.conf`; restart the shell (log out / in) so Qt reloads
+its font database.

@@ -184,7 +184,12 @@ BarWidget {
         WidgetButton {
           anchors.fill: parent
           bar: root.bar
-          text: cell.focused ? "󱓻" : (cell.modelData === 10 ? "0" : String(cell.modelData))
+          // Always the slot number. Upstream swaps the shown workspace's
+          // number for the Hyprland layout-mode glyph; i3 has no layout modes
+          // (binding modes are `omaxian.mode`), and the glyph is a filled
+          // square that painted as a dark box on the accent pill. The pill
+          // marks focus, so the number stays readable.
+          text: cell.modelData === 10 ? "0" : String(cell.modelData)
           foreground: cell.textColor
           opacity: cell.occupied || cell.focused || cell.active || cell.urgent ? 1 : 0.5
           horizontalMargin: 6

@@ -14,7 +14,7 @@ to wherever 4 currently lives,” which may be the other monitor.
 
 | Term | Meaning |
 |---|---|
-| Focused | The workspace that has keyboard focus (square glyph on the bar) |
+| Focused | The workspace that has keyboard focus (accent pill behind its number) |
 | Active / visible | Shown on some output (softer pill on the bar when it is not focused) |
 | Occupied | Exists (has been created); dim numbers are unused slots 1–10 |
 
@@ -108,8 +108,8 @@ I3 socket. That keeps switching working after an i3 IPC restart even when the
 bar’s highlight freezes. A full logout / log in (or `omarchy-restart-shell`)
 restores live workspace state on the bar.
 
-The square pill is the focused workspace; a second pill is the workspace
-visible on the other output.
+The accent pill marks the focused workspace, with its number still shown; a
+second, softer pill marks the workspace visible on the other output.
 
 ## Pinning 1–5 / 6–10 (optional)
 
