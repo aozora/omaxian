@@ -26,7 +26,7 @@ elif (( $# > 0 )); then
   for path in "$@"; do
     if [[ ! -e $path ]]; then
       message=$(omarchy-i18n share.pathMissing "$path" 2>/dev/null || true)
-      # The 4.6.1 catalog the port still vendors has no share.pathMissing key.
+      # install.sh keeps an existing checkout, and a pre-4.6.2 catalog lacks this key.
       if [[ -z $message || $message == "share.pathMissing" ]]; then
         message="Path does not exist: $path"
       fi

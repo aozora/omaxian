@@ -422,7 +422,18 @@ Selective ports from Omarchy v4.6.2. `OMARCHY_UPSTREAM_REF` stays `v4.6.1`. Thes
 | `plugins/osd/{Osd.qml,OsdModel.js}` | headphone glyph via PulseAudio; invalid payload is an error | same, Material volume glyphs kept | `pactl` | **keep** | |
 | `bin/omarchy-osd` | `--audio-sink` | X11 shim accepts `--audio-sink` and puts `audioSink` in the payload | `local` | **keep** | |
 | `bin/omarchy-network-speedtest` | `sudo -n iw … scan abort` | user-level `iw` abort; the test continues if abort fails | `local` | **keep** | No sudoers drop-in. |
-| `bin/omarchy-menu-share` | `share.pathMissing` i18n | English fallback while the vendored catalog is still 4.6.1; `xclip` and `setsid` kept | `xclip` | **keep** | |
+| `bin/omarchy-menu-share` | `share.pathMissing` i18n | English fallback for a checkout older than 4.6.2; `xclip` and `setsid` kept | `xclip` | **keep** | |
+
+## 4.6.3 pin
+
+As of 2027-01-01, `OMARCHY_UPSTREAM_REF` is `v4.6.3`, replacing the `v4.6.1` in the section above. Nothing in 4.6.2..4.6.3 needed porting.
+
+| Upstream change | Omaxian | Status | Notes |
+|---|---|---|---|
+| `bin/omarchy-network-wifi-powersave`, `etc/NetworkManager/` | not ported | **skip** | Arch/Omarchy system setup; the port ships neither. |
+| `bin/omarchy-install-hermes-cli`, `omarchy-remove-ai-hermes` | not ported | **skip** | No Install/Remove tree. |
+| `default/hypr/` | unused | **skip** | Hyprland only. |
+| `default/omarchy/launcher.hides` | taken from upstream | **converged** | Hides the Hermes desktop entry. |
 
 ## Not ported (absent from omaxian by decision — not a divergence to track)
 
