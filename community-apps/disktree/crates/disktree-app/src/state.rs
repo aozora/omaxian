@@ -22,7 +22,7 @@ use disktree_core::scan::{
     Known, ScanHandle, ScanOptions, ScanSnapshot, ScanUpdate, stamp_arena_at,
 };
 use disktree_core::space::{
-    SpaceInfo, device_for, space_info, volume_root_for,
+    SpaceInfo, capacity_info, device_for, volume_root_for,
 };
 use disktree_core::tree::{Metric, Node, Tree, path_of};
 use disktree_core::treemap::{
@@ -36,8 +36,8 @@ use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, Focusable as _,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    NavigationDirection, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent,
-    Size, Window, px, size,
+    NavigationDirection, Pixels, Point, Render, ScrollDelta, ScrollHandle,
+    ScrollWheelEvent, Size, Window, px, size,
 };
 use gpui_omarchy::Status;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -108,8 +108,10 @@ pub fn panel_width(pointer_x: f32, viewport: f32, rem: f32) -> f32 {
     width.clamp(PANEL_MIN_REMS, max)
 }
 
-/// How many "worth a look" findings the panel lists.
-const INSIGHT_LIMIT: usize = 6;
+/// How many "worth a look" findings the panel lists, and how many once
+/// "Show more" is asked for: the rest of what the scan found plausible.
+pub const INSIGHT_LIMIT: usize = 6;
+const INSIGHT_MORE: usize = 30;
 
 /// Duration of the tile freshness colour fade when a square becomes fresh.
 const FRESHNESS_FADE_MS: f32 = 200.0;
@@ -522,6 +524,10 @@ pub struct History {
 /// How many directories back is remembered. Far more than anyone clicks
 /// through, and small enough that pruning after a scan costs nothing.
 const HISTORY_DEPTH: usize = 100;
+
+/// The most levels drawn at once. The depth hint's click wraps here, so
+/// it has to be the same number the keys stop at.
+const DEPTH_LIMIT: u32 = 6;
 
 /// Result of the removal run, summarised for the final screen.
 #[derive(Clone, Debug, Default)]
@@ -1152,7 +1158,10 @@ pub struct Disktree {
     pub remote_identity: Option<disktree_core::identity::HostIdentity>,
     pub home: Option<PathBuf>,
     pub options: ScanOptions,
-    scanner: Scanner,
+    scanner: Option<Scanner>,
+    // While the cache opens, remember only the latest scan request. Its
+    // root and source are the ones selected when the scanner becomes ready.
+    queued_scan: Option<CachePolicy>,
     pub freshness: Option<Freshness>,
     pub tree: Option<Arc<Tree>>,
     pub(crate) pending_arena: Option<Arc<TreeArena>>,
@@ -1219,9 +1228,8 @@ pub struct Disktree {
     pub run_summary: RunSummary,
     pub run_log: Vec<(PathBuf, Result<(), String>)>,
     pub space: Option<SpaceInfo>,
-    /// Free space before the removal, for the honest "what did it actually
-    /// free" number rather than the sum of what was marked.
-    pub space_baseline: Option<SpaceInfo>,
+    /// Raw free-space change measured by the worker for the completed run.
+    pub measured_change: Option<i128>,
     pub notice: Option<(String, Status)>,
 
     pub find: find_machine::State,
@@ -1231,10 +1239,18 @@ pub struct Disktree {
     pub focus: FocusHandle,
     /// A trail crumb's sibling menu, when open.
     pub crumb_menu: Option<CrumbMenu>,
+    /// The path field in the top bar, built the first time it is opened.
+    pub path_input: Option<Entity<InputState>>,
+    /// The trail is a text field just now: see [`Self::open_path_bar`].
+    pub path_open: bool,
 
     pub color_mode: ColorMode,
     /// The largest things worth clearing, recomputed when a scan lands.
     pub insights: Vec<Candidate>,
+    /// "Worth a look" lists [`INSIGHT_MORE`] findings instead of the few.
+    pub insights_all: bool,
+    /// Where the side panel's lists are scrolled to, for their scrollbar.
+    pub panel_scroll: ScrollHandle,
     /// What git knows about each checkout that has been selected; `None`
     /// once asked and found not to be one.
     pub git: FxHashMap<PathBuf, Option<GitState>>,
@@ -1324,19 +1340,30 @@ impl Disktree {
         let local = remote.is_none();
         let home = if local { std::env::home_dir() } else { None };
         let space = if local && start {
-            space_info(&root_path).ok()
+            capacity_info(&root_path, false).ok()
         } else {
             None
         };
         let trash_backend = detect_trash_backend();
         let scanner = if cfg!(test) {
-            Scanner::new(StorageMode::InMemory, CachePolicy::default())
-                .expect("in-memory scanner")
-        } else {
-            Scanner::open_default().unwrap_or_else(|_| {
+            Some(
                 Scanner::new(StorageMode::InMemory, CachePolicy::default())
-                    .expect("in-memory fallback scanner")
+                    .expect("in-memory scanner"),
+            )
+        } else {
+            let opening = cx.background_executor().spawn(async {
+                Scanner::open_default().unwrap_or_else(|_| {
+                    Scanner::new(StorageMode::InMemory, CachePolicy::default())
+                        .expect("in-memory fallback scanner")
+                })
+            });
+            cx.spawn(async move |this, cx| {
+                let scanner = opening.await;
+                let _ =
+                    this.update(cx, |this, cx| this.scanner_ready(scanner, cx));
             })
+            .detach();
+            None
         };
         let (ssh_hosts_path, saved_ssh_hosts) = if cfg!(test) {
             (None, Vec::new())
@@ -1365,6 +1392,7 @@ impl Disktree {
             home,
             options,
             scanner,
+            queued_scan: None,
             freshness: None,
             tree: None,
             pending_arena: None,
@@ -1390,7 +1418,7 @@ impl Disktree {
             tile_rects: FxHashMap::default(),
             last_treemap_size: Size::default(),
             layout_options: LayoutOptions {
-                max_depth: depth.clamp(1, 6),
+                max_depth: depth.clamp(1, DEPTH_LIMIT),
                 ..LayoutOptions::default()
             },
             cache: None,
@@ -1417,7 +1445,7 @@ impl Disktree {
             run_summary: RunSummary::default(),
             run_log: Vec::new(),
             space,
-            space_baseline: None,
+            measured_change: None,
             notice: None,
             find: find_machine::State::default(),
             filter_epoch: 0,
@@ -1425,8 +1453,12 @@ impl Disktree {
             show_selection: true,
             focus: cx.focus_handle(),
             crumb_menu: None,
+            path_input: None,
+            path_open: false,
             color_mode: ColorMode::Kind,
             insights: Vec::new(),
+            insights_all: false,
+            panel_scroll: ScrollHandle::new(),
             git: FxHashMap::default(),
             git_pending: FxHashSet::default(),
             device: None,
@@ -1515,7 +1547,7 @@ impl Disktree {
             self.start_scan(cx);
             return;
         }
-        self.space = space_info(&root).ok();
+        self.space = capacity_info(&root, false).ok();
         self.device = device_for(&root);
         // "Whole disk" means the disk of what is on screen, which a new root
         // can change: an external drive has its own.
@@ -1801,6 +1833,7 @@ impl Disktree {
         }
         let outcome = match result {
             Ok((mut volumes, home)) => {
+                by_name(&mut volumes);
                 if let Some(home) = home
                     && !volumes.iter().any(|volume| volume.point == home)
                 {
@@ -2020,7 +2053,7 @@ impl Disktree {
         self.git.clear();
         self.git_pending.clear();
         self.space = None;
-        self.space_baseline = None;
+        self.measured_change = None;
         self.disk_root = None;
         self.device = None;
         self.full_disk_access = None;
@@ -2135,12 +2168,31 @@ impl Disktree {
         }
     }
 
+    /// Whether the scanned root is itself a volume: there is nothing above
+    /// it to widen to, so the only way on from its crumb is another volume.
+    pub fn root_is_a_volume(&self) -> bool {
+        self.root_path.parent().is_none()
+            || self.disk_root.as_deref() == Some(self.root_path.as_path())
+    }
+
     /// Recompute "worth a look" from the tree on screen.
     fn refresh_insights(&mut self) {
         self.scanned_at = now_seconds();
         self.insights = self.tree.as_ref().map_or_else(Vec::new, |tree| {
-            worth_a_look(tree.root(), self.scanned_at, INSIGHT_LIMIT)
+            let limit = if self.insights_all {
+                INSIGHT_MORE
+            } else {
+                INSIGHT_LIMIT
+            };
+            worth_a_look(tree.root(), self.scanned_at, limit)
         });
+    }
+
+    /// "Show more" under Worth a look, and "Show fewer" to put it back.
+    pub fn toggle_insights(&mut self, cx: &mut Context<'_, Self>) {
+        self.insights_all = !self.insights_all;
+        self.refresh_insights();
+        cx.notify();
     }
 
     /// Ask git about `path` once, off the UI thread, if it is a checkout.
@@ -2203,6 +2255,11 @@ impl Disktree {
         self.refreshed_paths.clear();
         self.active_scan_path = None;
         self.clear_pending_arena();
+        if self.queued_scan.take().is_some() {
+            self.progress.cancelled = true;
+            self.progress.finished = true;
+            cx.notify();
+        }
         let Some(active) = self.active_scan.take() else {
             return;
         };
@@ -2225,7 +2282,9 @@ impl Disktree {
     /// visible also preserves hardlink accounting across the current view and
     /// the rest of the root; a subtree-only scan could charge a link twice.
     pub fn refresh_scan(&mut self, cx: &mut Context<'_, Self>) {
-        if self.tree.is_none() {
+        let Some(scanner) =
+            self.scanner.clone().filter(|_| self.tree.is_some())
+        else {
             self.start_scan_with_policy(
                 CachePolicy {
                     force_refresh: true,
@@ -2234,7 +2293,7 @@ impl Disktree {
                 cx,
             );
             return;
-        }
+        };
         if self.is_indexing() {
             return;
         }
@@ -2281,7 +2340,7 @@ impl Disktree {
                 ..CachePolicy::default()
             };
             match ScanHandle::spawn_session(
-                &self.scanner,
+                &scanner,
                 self.root_path.clone(),
                 self.options,
                 policy,
@@ -2301,6 +2360,13 @@ impl Disktree {
         cx.notify();
     }
 
+    fn scanner_ready(&mut self, scanner: Scanner, cx: &mut Context<'_, Self>) {
+        self.scanner = Some(scanner);
+        if let Some(policy) = self.queued_scan.take() {
+            self.start_scan_with_policy(policy, cx);
+        }
+    }
+
     /// Start a scan, serving fresh/stale cache immediately via SWR when
     /// available and abandoning any walk still in progress.
     pub fn start_scan(&mut self, cx: &mut Context<'_, Self>) {
@@ -2316,6 +2382,12 @@ impl Disktree {
             self.open_volumes(cx);
             return;
         }
+        let Some(scanner) = self.scanner.clone() else {
+            self.queued_scan = Some(policy);
+            self.progress = ScanSnapshot::default();
+            cx.notify();
+            return;
+        };
         if let Some(ActiveScan::Local { handle, .. }) = self.active_scan.take()
         {
             handle.cancel();
@@ -2357,7 +2429,7 @@ impl Disktree {
         self.scan_elapsed = None;
         if let Some(host) = self.remote.clone() {
             let intent = if !self.root_path.as_os_str().is_empty()
-                && let Some((arena, freshness)) = self.scanner.lookup_cached(
+                && let Some((arena, freshness)) = scanner.lookup_cached(
                     &remote_cache_host(&host),
                     &self.root_path,
                     &self.options.to_scanner(),
@@ -2420,7 +2492,7 @@ impl Disktree {
             return;
         }
         match ScanHandle::spawn_session(
-            &self.scanner,
+            &scanner,
             self.root_path.clone(),
             self.options,
             policy,
@@ -2431,7 +2503,9 @@ impl Disktree {
                     intent: ScanIntent::Initial,
                 });
                 // Drain any instant cache hit so warm launches paint on frame 1.
-                if self.poll_scan_once(epoch, cx) {
+                // Tests poll by hand: their fixtures are small enough for the
+                // walk to land here, before a test can see it running.
+                if cfg!(test) || self.poll_scan_once(epoch, cx) {
                     Self::poll_scan(epoch, cx);
                 }
             }
@@ -2465,7 +2539,14 @@ impl Disktree {
     ) {
         // A stable SSH alias can be repointed to a different machine.
         // Old marks must not acquire that machine's freshly captured guard.
-        if self.remote_identity != identity && !self.marks.is_empty() {
+        // An IP-only change (DHCP, VPN, or an older cache without `ip`) does
+        // not mean a different machine when hostname and machine-id match.
+        let changed = match (&self.remote_identity, &identity) {
+            (Some(old), Some(new)) => !old.same_machine(new),
+            (None, None) => false,
+            _ => true,
+        };
+        if changed && !self.marks.is_empty() {
             self.marks.clear();
             self.notice = Some((
                 "Remote identity changed; previous marks were cleared.".into(),
@@ -2603,12 +2684,14 @@ impl Disktree {
                         ));
                         if let Some(host) = self.remote.clone() {
                             self.record_saved_ssh_host(&host);
-                            self.scanner.store_snapshot(
-                                &remote_cache_host(&host),
-                                &stamped_arena,
-                                &self.options.to_scanner(),
-                                scanned_at,
-                            );
+                            if let Some(scanner) = &self.scanner {
+                                scanner.store_snapshot(
+                                    &remote_cache_host(&host),
+                                    &stamped_arena,
+                                    &self.options.to_scanner(),
+                                    scanned_at,
+                                );
+                            }
                         }
                         let tree = Tree::from_arena(
                             stamped_arena,
@@ -2865,7 +2948,7 @@ impl Disktree {
         if let Some(target) = widened_to {
             self.clear_filter();
             self.root_path = target;
-            self.space = space_info(&self.root_path).ok();
+            self.space = capacity_info(&self.root_path, false).ok();
             self.device = device_for(&self.root_path);
             self.file_table = file_table_readable(&self.root_path);
         }
@@ -3048,40 +3131,36 @@ impl Disktree {
                     })
                     .unwrap_or(Duration::from_millis(1200));
                 cx.background_executor().timer(interval).await;
-                let Ok(path) = this.update(cx, |this, _| {
-                    if this.remote.is_some()
-                        || this.awaiting_root
-                        || this.tree.is_none()
-                    {
-                        None
-                    } else {
-                        Some(this.root_path.clone())
-                    }
+                let Ok(request) = this.update(cx, |this, _| {
+                    (this.remote.is_none()
+                        && !this.awaiting_root
+                        && !this.root_path.as_os_str().is_empty())
+                    .then(|| {
+                        (
+                            this.root_path.clone(),
+                            this.scan_epoch,
+                            this.screen != Screen::Running && !cfg!(test),
+                        )
+                    })
                 }) else {
                     break;
                 };
-                let Some(path) = path else {
+                let Some((path, epoch, refresh)) = request else {
                     continue;
                 };
-                // Asked off the UI thread: a network share or a drive
-                // spinning up can take seconds to answer, and the window,
-                // Escape included, must not wait with it.
                 let asked = path.clone();
                 let fresh = cx
                     .background_executor()
-                    .spawn(async move { space_info(&asked).ok() })
+                    .spawn(async move { capacity_info(&asked, refresh).ok() })
                     .await;
                 let ok = this
                     .update(cx, |this, cx| {
-                        if this.remote.is_some()
-                            || this.awaiting_root
-                            || this.tree.is_none()
+                        if this.remote.is_none()
+                            && !this.awaiting_root
+                            && this.root_path == path
+                            && this.scan_epoch == epoch
+                            && this.space != fresh
                         {
-                            return;
-                        }
-                        // A root chosen while the old one answered has
-                        // been measured already; this is not its number.
-                        if this.root_path == path && fresh != this.space {
                             this.space = fresh;
                             cx.notify();
                         }
@@ -3098,7 +3177,7 @@ impl Disktree {
     // ── navigation ──────────────────────────────────────────────────────
 
     pub const fn is_indexing(&self) -> bool {
-        self.active_scan.is_some()
+        self.queued_scan.is_some() || self.active_scan.is_some()
     }
 
     pub const fn is_refreshing(&self) -> bool {
@@ -3885,7 +3964,6 @@ impl Disktree {
         let path = target.path.clone();
         let style = self.path_style();
         if self.marks.toggle(target) {
-            self.space_baseline = self.space_baseline.or(self.space);
             let inside: Vec<PathBuf> = self
                 .marks
                 .items()
@@ -4468,7 +4546,7 @@ impl Disktree {
     /// a treemap: seeing further in without changing what is on screen.
     pub fn adjust_depth(&mut self, step: i32, cx: &mut Context<'_, Self>) {
         let depth = (self.layout_options.max_depth.cast_signed() + step)
-            .clamp(1, 6) as u32;
+            .clamp(1, DEPTH_LIMIT.cast_signed()) as u32;
         self.layout_options.max_depth = depth;
         self.cache = None;
         cx.notify();
@@ -4626,7 +4704,7 @@ impl Disktree {
             cx.notify();
             return;
         }
-        self.space_baseline = self.space.or(self.space_baseline);
+        self.measured_change = None;
         self.run_epoch += 1;
         let epoch = self.run_epoch;
         self.run_summary = RunSummary {
@@ -4690,10 +4768,12 @@ impl Disktree {
                     self.run_log.push((path, outcome));
                 }
                 RemovalEvent::Done {
+                    measured_change,
                     removed,
                     bytes,
                     failed,
                 } => {
+                    self.measured_change = measured_change;
                     self.run_summary.removed = removed;
                     self.run_summary.bytes = bytes;
                     self.run_summary.failed = failed;
@@ -4705,6 +4785,8 @@ impl Disktree {
             self.run = None;
             self.marks.clear();
             self.screen = Screen::Done;
+            // The background ticker will sample the post-removal volume.
+            self.space = None;
             // Invalidate every removed path in the cache DB so the follow-up
             // scan refreshes them immediately while keeping untouched siblings
             // fast.
@@ -4714,9 +4796,10 @@ impl Disktree {
                 .filter(|(_, outcome)| outcome.is_ok())
                 .map(|(path, _)| path.clone())
                 .collect();
-            if !removed.is_empty() {
-                let _ = self
-                    .scanner
+            if !removed.is_empty()
+                && let Some(scanner) = &self.scanner
+            {
+                let _ = scanner
                     .invalidate(&disktree_scanner::HostKey::Local, &removed);
             }
             // The tree on screen is now wrong; start over rather than leaving
@@ -4821,6 +4904,172 @@ impl Disktree {
                 self.filter_epoch += 1;
             }
         }
+    }
+
+    // ── the path field ──────────────────────────────────────────────────
+
+    /// Click the empty part of the trail, or `ctrl l`: the trail becomes a
+    /// text field holding the path on screen, selected. Copy it from there,
+    /// or type or paste another over it and press Enter to go there, as a
+    /// file manager's address bar does.
+    pub fn open_path_bar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if !self.can_start_over() {
+            return;
+        }
+        let input = if let Some(input) = self.path_input.clone() {
+            input
+        } else {
+            let input = cx.new(|cx| InputState::new(window, cx));
+            cx.subscribe_in(&input, window, Self::on_path_event)
+                .detach();
+            self.path_input = Some(input.clone());
+            input
+        };
+        let shown = self.current_path().display().to_string();
+        input.update(cx, |state, cx| {
+            state.set_value(shown, window, cx);
+            state.select_all(window, cx);
+            state.focus(window, cx);
+        });
+        self.path_open = true;
+        self.crumb_menu = None;
+        cx.notify();
+    }
+
+    /// Put the trail back and return the keyboard to the treemap.
+    pub fn close_path_bar(&mut self, cx: &mut Context<'_, Self>) {
+        self.path_open = false;
+        self.focus_request = Some(FocusTarget::Root);
+        cx.notify();
+    }
+
+    fn on_path_event(
+        &mut self,
+        input: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match event {
+            InputEvent::PressEnter { .. } if self.path_open => {
+                let typed = input.read(cx).value().to_string();
+                // A path that cannot be used leaves the field open, with
+                // the reason beside it, so it can be corrected in place.
+                if self.go_to_path(&typed, cx) {
+                    self.close_path_bar(cx);
+                    self.apply_focus(window, cx);
+                }
+            }
+            // The keyboard went elsewhere, to a click on the mosaic say:
+            // the field has nothing left to do.
+            InputEvent::Blur if self.path_open => {
+                self.path_open = false;
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    /// Go to a path that was typed or pasted. Inside the scanned tree that
+    /// is a step within it; above the root it widens the scan, reusing what
+    /// is measured; anywhere else it is scanned from scratch. A file names
+    /// the directory it is in. Returns whether there was somewhere to go.
+    pub fn go_to_path(
+        &mut self,
+        typed: &str,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        // "Copy as path" in File Explorer wraps the path in quotes.
+        let typed = typed.trim().trim_matches('"').trim();
+        let directory = match self.typed_directory(typed) {
+            Ok(directory) => directory,
+            Err(why) => {
+                self.notice = Some((why, Status::Warning));
+                cx.notify();
+                return false;
+            }
+        };
+        self.notice = None;
+        let within = self.crumbs_for_path(&directory).map(|mut crumbs| {
+            // Only a remote file gets this far: there is no disk here to
+            // ask, so the tree says it is a file.
+            if self.node_at(&crumbs).is_some_and(|node| !node.is_dir()) {
+                crumbs.pop();
+            }
+            crumbs
+        });
+        if let Some(crumbs) = within {
+            self.go_to(crumbs, cx);
+        } else if self.path_style().is_below(&self.root_path, &directory) {
+            self.widen_to(directory, cx);
+        } else {
+            // Elsewhere, or inside the root but not in the tree: hidden
+            // while hidden entries are skipped, or made since the scan.
+            self.set_root(directory, cx);
+        }
+        true
+    }
+
+    /// The directory a typed path names, or why it names none.
+    fn typed_directory(&self, typed: &str) -> Result<PathBuf, String> {
+        let not_full = || format!("{typed} is not a full path: start from /");
+        if self.remote.is_some() {
+            // Another machine's path is never looked up here, where the
+            // same path may be something else; the tree, or the scan over
+            // SSH, says whether it is there.
+            let path = PathBuf::from(typed);
+            return if self.path_style().is_absolute(&path) {
+                Ok(path)
+            } else {
+                Err(not_full())
+            };
+        }
+        let path = typed_path(typed).ok_or_else(not_full)?;
+        // Canonical, like a root from the command line, so the tree's own
+        // paths and this one can be compared.
+        let real = dunce::canonicalize(&path)
+            .map_err(|_| format!("{} cannot be read", path.display()))?;
+        if real.is_dir() {
+            return Ok(real);
+        }
+        Ok(real
+            .parent()
+            .map_or_else(|| real.clone(), Path::to_path_buf))
+    }
+
+    /// The key that needs the window: `ctrl l` for the path field. Only
+    /// where the treemap has the keyboard, so it does not fire under a
+    /// dialog, a menu or the filter.
+    pub fn on_window_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let quiet = self.can_start_over()
+            && !self.path_open
+            && !self.find.is_editing()
+            && !self.show_help
+            && self.crumb_menu.is_none();
+        if !quiet {
+            return false;
+        }
+        let modifiers = &event.keystroke.modifiers;
+        let chord = modifiers.control || modifiers.platform;
+        // The address bar's key in browsers and file managers.
+        if event.keystroke.key == "l"
+            && chord
+            && !modifiers.shift
+            && !modifiers.alt
+        {
+            self.open_path_bar(window, cx);
+            return true;
+        }
+        false
     }
 
     // ── input ───────────────────────────────────────────────────────────
@@ -4977,23 +5226,14 @@ impl Disktree {
             cx.notify();
             return;
         }
-        let mut prompt = if let Some(host) = &self.remote {
-            let fallback_identity;
-            let identity = if let Some(id) = self.remote_identity.as_ref() {
-                Some(id)
-            } else {
-                fallback_identity = disktree_core::identity::HostIdentity {
-                    hostname: host.clone(),
-                    machine_id: None,
-                };
-                Some(&fallback_identity)
-            };
+        let prompt = if let Some(host) = &self.remote {
             disktree_core::export::agent_prompt_for(
                 &plan.targets,
                 &self.root_path,
                 self.space,
                 &self.remote_platform,
-                identity,
+                self.remote_identity.as_ref(),
+                Some(host.as_str()),
             )
         } else {
             disktree_core::export::agent_prompt(
@@ -5002,15 +5242,6 @@ impl Disktree {
                 self.space,
             )
         };
-        if let Some(host) = &self.remote {
-            prompt = format!(
-                "The scan is from remote SSH host {host} ({}), NOT this \
-                 computer. All paths below belong to that server. Connect \
-                 via SSH; verify the host and paths before acting. \
-                 Free space is a snapshot, not live.\n\n{prompt}",
-                self.remote_platform
-            );
-        }
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(prompt));
         let count = plan.targets.len();
         self.notice = Some((
@@ -5026,24 +5257,47 @@ impl Disktree {
 
     /// Show the tile a key acts on in Finder (or the file manager), selected.
     pub fn reveal_target(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some((path, _)) = self.target_on_disk(cx) {
+            cx.reveal_path(&path);
+        }
+    }
+
+    /// Right-click: open a directory in the file manager, since what is in
+    /// it is what was asked about. A file has nothing to open into, so it
+    /// is shown selected in its directory, as `o` shows either. Only a
+    /// directory is ever opened: opening a file would run it.
+    pub fn open_target(&mut self, cx: &mut Context<'_, Self>) {
+        match self.target_on_disk(cx) {
+            Some((path, true)) => cx.open_with_system(&path),
+            Some((path, false)) => cx.reveal_path(&path),
+            None => {}
+        }
+    }
+
+    /// The path a key acts on and whether it is a directory, or a notice
+    /// that it has gone. A link is not followed: it is shown where it is.
+    /// A remote scan's paths are another machine's, so there is none.
+    fn target_on_disk(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<(PathBuf, bool)> {
         if self.remote.is_some() {
-            return;
+            return None;
         }
         let crumbs =
             self.action_target().unwrap_or_else(|| self.crumbs.clone());
-        let Some(path) = self.path_at(&crumbs) else {
-            return;
-        };
-        // GPUI's reveal cannot report failure, so check what it can't.
-        if std::fs::symlink_metadata(&path).is_err() {
+        let path = self.path_at(&crumbs)?;
+        // GPUI's reveal and open cannot report failure, so check what they
+        // can't.
+        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
             self.notice = Some((
                 format!("{} is no longer on disk", self.display_path(&path)),
                 Status::Warning,
             ));
             cx.notify();
-            return;
-        }
-        cx.reveal_path(&path);
+            return None;
+        };
+        Some((path, metadata.is_dir()))
     }
 
     /// Every binding, in reading order of the hint bar, so the keys and the
@@ -5061,6 +5315,15 @@ impl Disktree {
         // The alert dialog owns Enter and Escape while it is open; a key that
         // bubbles up to here must not also act on the screen behind it.
         if self.confirm_open {
+            return;
+        }
+
+        // So does the path field: what is typed there is text, not
+        // commands. Escape arrives here once the field has no use for it.
+        if self.path_open {
+            if key == "escape" {
+                self.close_path_bar(cx);
+            }
             return;
         }
 
@@ -5156,6 +5419,37 @@ impl Disktree {
                     cx.notify();
                 }
             }
+        }
+    }
+
+    /// A click on a key hint does what the key would.
+    pub fn press(&mut self, key: &str, cx: &mut Context<'_, Self>) {
+        // What owns the keyboard owns it against a click behind it, too.
+        if self.confirm_open || self.volumes_open || self.path_open {
+            return;
+        }
+        if key == "?" {
+            self.show_help = !self.show_help;
+            cx.notify();
+            return;
+        }
+        if self.show_help {
+            return;
+        }
+        match self.screen {
+            // The hint names both keys and a click can only be one: it
+            // draws one level more, and past the deepest starts over.
+            Screen::Explore if key == "[ ]" => {
+                let step = if self.layout_options.max_depth >= DEPTH_LIMIT {
+                    1 - DEPTH_LIMIT.cast_signed()
+                } else {
+                    1
+                };
+                self.adjust_depth(step, cx);
+            }
+            Screen::Explore => self.on_explore_key(key, false, false, cx),
+            Screen::Review => self.on_review_key(key, cx),
+            Screen::Running | Screen::Done => {}
         }
     }
 
@@ -5407,12 +5701,12 @@ impl Disktree {
                     self.toggle_mark(&crumbs, cx);
                 }
             }
-            // What `o` does, for the tile under the pointer: select it, then
-            // show it in Finder, File Explorer or the file manager.
+            // Select the tile under the pointer, then open it in Finder,
+            // File Explorer or the file manager; a file is shown there.
             MouseButton::Right => {
                 if let Some(crumbs) = crumbs {
                     self.select(Some(crumbs), cx);
-                    self.reveal_target(cx);
+                    self.open_target(cx);
                 }
             }
             // Buttons 8 and 9. gpui-pre maps them on X11, Wayland and
@@ -5784,6 +6078,24 @@ pub fn restart_args(
     args
 }
 
+/// What was typed in the path field, as a path to look for: `~` is the home
+/// directory, and a bare drive letter is that drive's root. `None` for a
+/// relative path, which has no directory here to be relative to.
+fn typed_path(typed: &str) -> Option<PathBuf> {
+    // `D:` alone means "the current directory on D" to Windows, which a
+    // window does not have; the drive is what was meant.
+    let drive = cfg!(windows)
+        && typed.len() == 2
+        && typed.ends_with(':')
+        && typed.starts_with(|letter: char| letter.is_ascii_alphabetic());
+    let path = if drive {
+        PathBuf::from(format!("{typed}\\"))
+    } else {
+        expand_tilde(typed)
+    };
+    path.is_absolute().then_some(path)
+}
+
 /// Now, in Unix seconds.
 pub fn now_seconds() -> i64 {
     std::time::SystemTime::now()
@@ -5791,6 +6103,16 @@ pub fn now_seconds() -> i64 {
         .map_or(0, |since| {
             i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
         })
+}
+
+/// Order the picker's volumes by name, as a file manager lists drives: a
+/// volume is found where its letter or name says, not in whatever order the
+/// system enumerates them. Without regard to case, so `/Volumes/archive` is
+/// not sent below every capital.
+fn by_name(volumes: &mut [disktree_core::space::Volume]) {
+    volumes.sort_by_cached_key(|volume| {
+        volume.point.to_string_lossy().to_lowercase()
+    });
 }
 
 /// Expand a leading `~` or `~/` against the local home directory.
@@ -5875,6 +6197,47 @@ impl Render for Disktree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui_kit::test]
+    fn pending_cache_open_honours_root_changes_and_cancellation(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_omarchy::init(cx);
+            gpui_omarchy::Theme::tokyo_night().apply(cx);
+        });
+        let root = tempfile::tempdir().unwrap();
+        let selected = root.path().join("selected");
+        std::fs::create_dir(&selected).unwrap();
+        for cancel in [true, false] {
+            let (view, cx) = cx.add_window_view(|_, cx| {
+                Disktree::choose(ScanOptions::default(), 3, None, cx)
+            });
+            let scanner = view.update(cx, |app, cx| {
+                app.close_volumes(cx);
+                app.awaiting_root = false;
+                let scanner = app.scanner.take().unwrap();
+                app.set_root(root.path().into(), cx);
+                app.set_root(selected.clone(), cx);
+                app.refresh_scan(cx);
+                assert!(app.queued_scan.unwrap().force_refresh);
+                assert!(app.active_scan.is_none());
+                scanner
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            view.update(cx, |app, cx| {
+                if cancel {
+                    app.cancel_scan(cx);
+                }
+                let epoch = app.scan_epoch;
+                app.scanner_ready(scanner, cx);
+                assert!(app.queued_scan.is_none());
+                assert_eq!(app.root_path, selected);
+                assert_eq!(app.scan_epoch - epoch, u64::from(!cancel));
+                assert_eq!(app.progress.cancelled, cancel);
+            });
+        }
+    }
 
     fn view() -> View {
         View {

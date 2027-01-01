@@ -6,9 +6,9 @@
 #   ./install.sh --from-source   # rustup + make install
 #   ./install.sh --skip-apt
 #
-# There is no pinned binary now: upstream has published none for the pinned
-# version, so this builds from source. Source builds embed static musl
-# disktree-cli helpers (SSH scans); Rust comes from rustup, not Debian.
+# The pinned binary is upstream's release, which ships disktree-cli beside it.
+# Source builds embed static musl disktree-cli helpers (SSH scans); Rust comes
+# from rustup, not Debian.
 
 set -euo pipefail
 
@@ -139,6 +139,7 @@ install_prebuilt() {
   echo ">> install pre-built disktree $version → $PREFIX"
   install -d "$bindir" "$appdir" "$icondir"
   install -m 0755 "$bin" "$bindir/disktree"
+  install -m 0755 "$(dirname "$bin")/disktree-cli" "$bindir/disktree-cli"
   install -m 0644 "$ROOT/assets/disktree.svg" "$icondir/disktree.svg"
   sed -e "s|@BINDIR@|$bindir|" -e "s|@VERSION@|$version|" \
     "$ROOT/packaging/disktree.desktop.in" > "$appdir/disktree.desktop"

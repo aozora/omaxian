@@ -162,6 +162,40 @@ fn remote_indexing_draws_live_activity_and_the_sampled_directory(
     assert!(cx.debug_bounds("scan-reading").is_none());
 }
 
+/// A scan that failed or was stopped leaves no walk and no tree, so "Worth
+/// a look" must not go on waiting for one that is not coming.
+#[gpui_kit::test]
+fn a_scan_that_ended_without_a_tree_is_not_waited_for(cx: &mut TestAppContext) {
+    cx.update(init_theme);
+    let temp = fixture();
+    let (view, cx) = view_over(temp.path(), cx);
+    update(&view, cx, |app, _| {
+        app.tree = None;
+        app.insights.clear();
+        app.active_scan = Some(ActiveScan::Local {
+            handle: disktree_core::scan::ScanHandle::spawn(
+                temp.path().into(),
+                options(),
+            ),
+            intent: ScanIntent::Initial,
+        });
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("insights-waiting").is_some());
+
+    update(&view, cx, |app, _| {
+        app.active_scan = None;
+        app.scan_error = Some("fixture scan failed".into());
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("scan-error").is_some(), "it says so");
+    assert!(cx.debug_bounds("insights-waiting").is_none());
+    assert!(
+        cx.debug_bounds("insights-unscanned").is_some(),
+        "no scan is left to wait for"
+    );
+}
+
 #[gpui_kit::test]
 fn loading_values_and_paths_do_not_move_the_sidebar(cx: &mut TestAppContext) {
     cx.update(init_theme);
@@ -368,6 +402,7 @@ fn switching_from_remote_to_local_clears_machine_specific_marks(
         app.remote_identity = Some(disktree_core::identity::HostIdentity {
             hostname: "old-source".into(),
             machine_id: None,
+            ip: None,
         });
         let crumbs = app.crumbs_for_path(&junk).unwrap();
         app.select(Some(crumbs), cx);
@@ -537,18 +572,25 @@ fn repointing_an_ssh_alias_never_reuses_old_machine_marks(
         let old = disktree_core::identity::HostIdentity {
             hostname: "same-name".into(),
             machine_id: Some("machine-a".into()),
+            ip: None,
         };
         app.remote = Some("stable-alias".into());
         app.update_remote_identity(Some(old.clone()));
         let crumbs = app.crumbs_for_path(&junk).unwrap();
         app.select(Some(crumbs), cx);
         app.toggle_mark_selected(cx);
-        app.update_remote_identity(Some(old.clone()));
+        app.update_remote_identity(Some(
+            disktree_core::identity::HostIdentity {
+                ip: Some("10.0.0.7".into()),
+                ..old.clone()
+            },
+        ));
         assert!(!app.marks.is_empty(), "same machine keeps its marks");
         app.update_remote_identity(Some(
             disktree_core::identity::HostIdentity {
                 hostname: old.hostname,
                 machine_id: Some("machine-b".into()),
+                ip: Some("10.0.0.7".into()),
             },
         ));
         assert!(app.marks.is_empty(), "same alias is not proof of identity");
@@ -718,6 +760,31 @@ fn keys_walk_the_tree_and_mark_what_is_selected(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn disk_section_distinguishes_purgeable_capacity_from_free_blocks(
+    cx: &mut TestAppContext,
+) {
+    cx.update(init_theme);
+    let temp = fixture();
+    let (view, cx) = view_over(temp.path(), cx);
+    for estimate in [Some(90), None] {
+        update(&view, cx, |app, cx| {
+            app.space = Some(SpaceInfo {
+                total: 1000,
+                free: 18,
+                available: 18,
+                important_available: estimate,
+            });
+            cx.notify();
+        });
+        draw(cx);
+        assert_eq!(
+            cx.debug_bounds("disk-purgeable").is_some(),
+            estimate.is_some()
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn a_permanent_deletion_asks_in_an_alert_dialog_then_removes(
     cx: &mut TestAppContext,
 ) {
@@ -755,6 +822,17 @@ fn a_permanent_deletion_asks_in_an_alert_dialog_then_removes(
         "nothing has happened yet"
     );
 
+    // A displayed estimate may be stale when the user confirms. Neither
+    // side of the removal measurement should depend on this reading.
+    update(&view, cx, |app, _| {
+        app.space = Some(SpaceInfo {
+            total: u64::MAX,
+            available: u64::MAX - 1,
+            free: u64::MAX - 1,
+            important_available: Some(u64::MAX),
+        });
+    });
+
     // Enter in the dialog is its confirm action.
     press(cx, "enter");
     assert!(!read(&view, cx, |app| app.confirm_open));
@@ -776,6 +854,12 @@ fn a_permanent_deletion_asks_in_an_alert_dialog_then_removes(
     }
     assert!(finished, "the removal finished");
     draw(cx);
+
+    let actual = disktree_core::space::space_info(temp.path()).unwrap();
+    let delta = read(&view, cx, |app| app.measured_change);
+    assert!(
+        delta.is_some_and(|n| n.unsigned_abs() <= u128::from(actual.total))
+    );
 
     let summary = read(&view, cx, |app| app.run_summary.clone());
     assert_eq!(summary.removed, 1, "{summary:?}");
@@ -899,7 +983,7 @@ fn hovering_reports_the_tile_under_the_pointer(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn right_click_selects_the_tile_and_reveals_it(cx: &mut TestAppContext) {
+fn right_click_selects_the_tile_and_opens_it(cx: &mut TestAppContext) {
     cx.update(init_theme);
     let temp = fixture();
     let (view, cx) = view_over(temp.path(), cx);
@@ -928,7 +1012,7 @@ fn right_click_selects_the_tile_and_reveals_it(cx: &mut TestAppContext) {
     });
 
     // The test platform cannot open a file manager, so take the path away
-    // first: the reveal then reports it instead of reaching the platform.
+    // first: the click then reports it instead of reaching the platform.
     if path.is_dir() {
         std::fs::remove_dir_all(&path).expect("remove");
     } else {
@@ -956,7 +1040,7 @@ fn right_click_selects_the_tile_and_reveals_it(cx: &mut TestAppContext) {
     assert_eq!(selected, Some(target), "the clicked tile is selected");
     assert!(
         notice.is_some_and(|text| text.contains("no longer on disk")),
-        "the reveal ran for it"
+        "the click reached the file manager step"
     );
 }
 
@@ -1088,6 +1172,123 @@ fn the_help_overlay_closes_by_button_and_from_outside_it(
 }
 
 #[gpui_kit::test]
+fn the_empty_part_of_the_trail_opens_a_path_field(cx: &mut TestAppContext) {
+    cx.update(init_theme);
+    let temp = fixture();
+    let (view, cx) = view_over(temp.path(), cx);
+    draw(cx);
+
+    let space = cx
+        .debug_bounds("path-space")
+        .expect("room beside the trail");
+    cx.simulate_click(space.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+    assert!(read(&view, cx, |app| app.path_open));
+    assert!(
+        cx.debug_bounds("path-field").is_some(),
+        "the field is drawn"
+    );
+    // It starts on the path on screen, to copy or to type over.
+    let shown = view.read_with(cx, |app, cx| {
+        app.path_input
+            .as_ref()
+            .map(|input| input.read(cx).value().to_string())
+    });
+    assert_eq!(shown, Some(temp.path().display().to_string()));
+
+    // What is typed there is text: `c` must not open the review screen,
+    // nor `?` the key list.
+    update(&view, cx, Disktree::toggle_mark_selected);
+    press(cx, "c");
+    press(cx, "?");
+    read(&view, cx, |app| {
+        assert_eq!(app.screen, Screen::Explore);
+        assert!(!app.show_help);
+        assert!(app.path_open);
+    });
+
+    // Escape puts the trail back and the keys with the treemap.
+    press(cx, "escape");
+    assert!(!read(&view, cx, |app| app.path_open));
+    assert!(cx.debug_bounds("path-space").is_some());
+
+    // The key opens it as the click does, but not under the key list.
+    press(cx, "ctrl-l");
+    assert!(read(&view, cx, |app| app.path_open));
+    press(cx, "escape");
+    press(cx, "?");
+    assert!(read(&view, cx, |app| app.show_help));
+    press(cx, "ctrl-l");
+    assert!(!read(&view, cx, |app| app.path_open));
+}
+
+#[gpui_kit::test]
+fn a_typed_path_goes_there_or_says_why_not(cx: &mut TestAppContext) {
+    cx.update(init_theme);
+    let temp = fixture();
+    // Canonical, as a root from the command line is.
+    let root = dunce::canonicalize(temp.path()).expect("root");
+    let (view, cx) = view_over(&root, cx);
+    draw(cx);
+
+    // Inside the tree: a step within it, and no new scan.
+    let deeper = root.join("junk").join("deeper");
+    let quoted = format!("  \"{}\"  ", deeper.display());
+    assert!(update(&view, cx, |app, cx| app.go_to_path(&quoted, cx)));
+    read(&view, cx, |app| {
+        assert_eq!(app.current_path(), deeper);
+        assert_eq!(app.root_path, root);
+        assert!(app.active_scan.is_none(), "nothing was scanned again");
+    });
+
+    // A file names the directory it is in.
+    let file = root.join("keep").join("notes.txt");
+    let typed = file.display().to_string();
+    assert!(update(&view, cx, |app, cx| app.go_to_path(&typed, cx)));
+    assert_eq!(read(&view, cx, Disktree::current_path), root.join("keep"));
+
+    // Nowhere, and a path with nothing to be relative to: said, not done.
+    for typed in [root.join("no-such").display().to_string(), "junk".into()] {
+        assert!(!update(&view, cx, |app, cx| app.go_to_path(&typed, cx)));
+        read(&view, cx, |app| {
+            assert!(app.notice.is_some(), "{typed} is explained");
+            assert_eq!(app.current_path(), root.join("keep"));
+        });
+    }
+
+    // Outside the scanned root: that directory becomes the root.
+    let other = tempfile::TempDir::new().expect("tempdir");
+    let elsewhere = dunce::canonicalize(other.path()).expect("elsewhere");
+    let typed = elsewhere.display().to_string();
+    assert!(update(&view, cx, |app, cx| app.go_to_path(&typed, cx)));
+    assert_eq!(read(&view, cx, |app| app.root_path.clone()), elsewhere);
+    finish_scan(&view, cx);
+}
+
+#[gpui_kit::test]
+fn a_typed_remote_path_is_read_from_the_tree(cx: &mut TestAppContext) {
+    cx.update(init_theme);
+    let temp = fixture();
+    let (view, cx, root) = remote_view_over(temp.path(), cx);
+    update(&view, cx, |app, _| app.remote = Some("dev".into()));
+    draw(cx);
+
+    // A file the tree holds names its directory, with no disk asked: on
+    // Windows the path is not even one this machine could read.
+    let notes = PathStyle::Posix.join(&root, "keep/notes.txt");
+    let typed = notes.display().to_string();
+    assert!(update(&view, cx, |app, cx| app.go_to_path(&typed, cx)));
+    read(&view, cx, |app| {
+        assert_eq!(app.current_path(), PathStyle::Posix.join(&root, "keep"));
+        assert!(app.active_scan.is_none(), "nothing was scanned again");
+    });
+
+    // POSIX is what a full path is on the host, whatever this client is.
+    assert!(!update(&view, cx, |app, cx| app.go_to_path("keep", cx)));
+    assert!(read(&view, cx, |app| app.notice.is_some()));
+}
+
+#[gpui_kit::test]
 fn the_volume_picker_opens_moves_and_closes(cx: &mut TestAppContext) {
     cx.update(init_theme);
     let temp = fixture();
@@ -1155,6 +1356,7 @@ fn the_volume_picker_is_centred_and_still_dismisses_from_outside(
                 point: PathBuf::from("/one"),
                 device: Some("/dev/one".into()),
                 space: Some(SpaceInfo {
+                    important_available: None,
                     total: 1_000,
                     free: 500,
                     available: 400,
@@ -1404,6 +1606,7 @@ fn remote_review_copies_host_guarded_script_and_prompt(
         app.remote_identity = Some(disktree_core::identity::HostIdentity {
             hostname: "actual-server".into(),
             machine_id: Some("abcdefabcdefabcdefabcdefabcdefab".into()),
+            ip: Some("10.0.0.42".into()),
         });
         app.marks.toggle(disktree_core::removal::Target {
             path: junk.clone(),
@@ -1430,9 +1633,15 @@ fn remote_review_copies_host_guarded_script_and_prompt(
         .read_from_clipboard()
         .and_then(|item| item.text())
         .expect("prompt on clipboard");
-    assert!(prompt.contains("actual-server"));
-    assert!(prompt.contains("abcdefabcdefabcdefabcdefabcdefab"));
-    assert!(prompt.contains("MANDATORY HOST CHECK"));
+    assert!(
+        prompt.starts_with(
+            "Warning: this is for hostname: actual-server, ip: 10.0.0.42, \
+             machine-id: abcdefabcdefabcdefabcdefabcdefab, ssh: dev-alias. \
+             Do not apply this on any other machine."
+        ),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("NOT this computer"), "{prompt}");
     assert!(temp.path().join("junk/blob.bin").exists());
 }
 
@@ -2696,4 +2905,148 @@ fn cancel_scan_clears_pending_arena_and_flush_flag(cx: &mut TestAppContext) {
             "cancel_scan must reset pending_arena_flush"
         );
     });
+}
+
+#[gpui_kit::test]
+fn the_volume_picker_lists_volumes_by_name(cx: &mut TestAppContext) {
+    cx.update(init_theme);
+    let temp = fixture();
+    let (view, cx) = view_over(temp.path(), cx);
+    let volume = |point: &str| Volume {
+        point: PathBuf::from(point),
+        device: None,
+        space: None,
+    };
+    update(&view, cx, |app, cx| {
+        app.volumes_open = true;
+        app.finish_volume_listing(
+            Ok((
+                vec![volume("E:\\"), volume("c:\\"), volume("D:\\")],
+                Some(PathBuf::from("Z:\\home")),
+            )),
+            cx,
+        );
+    });
+    draw(cx);
+    let order = read(&view, cx, |app| {
+        app.volumes
+            .iter()
+            .map(|volume| volume.point.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+    });
+    // The home directory stays on top; the drives follow by letter.
+    assert_eq!(order, ["Z:\\home", "c:\\", "D:\\", "E:\\"]);
+}
+
+#[gpui_kit::test]
+fn the_crumb_of_a_whole_volume_offers_the_other_volumes(
+    cx: &mut TestAppContext,
+) {
+    cx.update(init_theme);
+    let temp = fixture();
+    let (view, cx) = view_over(temp.path(), cx);
+    draw(cx);
+    // A directory with a disk above it is not one: its crumb goes to the
+    // top of the scan, as it always did.
+    assert!(!read(&view, cx, Disktree::root_is_a_volume));
+    let crumb = cx.debug_bounds("root-crumb").expect("the root's crumb");
+    cx.simulate_click(crumb.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+    assert!(!read(&view, cx, |app| app.volumes_open));
+
+    update(&view, cx, |app, cx| {
+        app.disk_root = Some(app.root_path.clone());
+        cx.notify();
+    });
+    assert!(read(&view, cx, Disktree::root_is_a_volume));
+    draw(cx);
+    let crumb = cx.debug_bounds("root-crumb").expect("the root's crumb");
+    cx.simulate_click(crumb.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+    assert!(read(&view, cx, |app| app.volumes_open));
+    press(cx, "escape");
+    assert!(!read(&view, cx, |app| app.volumes_open));
+
+    // The disk's label in the panel is the same way on.
+    let label = cx.debug_bounds("disk-label").expect("the disk label");
+    cx.simulate_click(label.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+    assert!(read(&view, cx, |app| app.volumes_open));
+}
+
+#[gpui_kit::test]
+fn worth_a_look_lists_more_when_asked(cx: &mut TestAppContext) {
+    cx.update(init_theme);
+    let temp = fixture();
+    let (view, cx) = view_over(temp.path(), cx);
+    draw(cx);
+    assert!(!read(&view, cx, |app| app.insights_all));
+    update(&view, cx, Disktree::toggle_insights);
+    draw(cx);
+    assert!(read(&view, cx, |app| app.insights_all));
+    assert!(cx.debug_bounds("disktree-root").is_some());
+    // The way back is under the lists, not at the foot of them: it is
+    // there to press however far the long list runs.
+    let lists = cx.debug_bounds("panel-lists").expect("the lists");
+    let toggle = cx.debug_bounds("insights-more").expect("Show fewer");
+    assert!(
+        toggle.origin.y >= lists.origin.y + lists.size.height,
+        "the button is outside what scrolls"
+    );
+    cx.simulate_click(
+        toggle.origin + gpui_kit::point(gpui_kit::px(12.), gpui_kit::px(8.)),
+        gpui_kit::Modifiers::none(),
+    );
+    draw(cx);
+    assert!(!read(&view, cx, |app| app.insights_all));
+}
+
+#[gpui_kit::test]
+fn a_click_on_a_key_hint_does_what_the_key_does(cx: &mut TestAppContext) {
+    cx.update(init_theme);
+    let temp = fixture();
+    let (view, cx) = view_over(temp.path(), cx);
+    draw(cx);
+
+    let click = |cx: &mut Window, selector: &'static str| {
+        let hint = cx.debug_bounds(selector).expect("the hint is drawn");
+        cx.simulate_click(hint.center(), gpui_kit::Modifiers::none());
+        draw(cx);
+    };
+
+    // `]` draws one level more; past the deepest the hint starts over.
+    assert_eq!(read(&view, cx, |app| app.layout_options.max_depth), 3);
+    click(cx, "key-depth");
+    assert_eq!(read(&view, cx, |app| app.layout_options.max_depth), 4);
+    update(&view, cx, |app, cx| app.adjust_depth(2, cx));
+    draw(cx);
+    click(cx, "key-depth");
+    assert_eq!(read(&view, cx, |app| app.layout_options.max_depth), 1);
+
+    // `?` opens the key list, and the keyboard still closes it: the click
+    // must not have left the keys with the hint.
+    click(cx, "key-all keys");
+    assert!(read(&view, cx, |app| app.show_help));
+    press(cx, "escape");
+    assert!(!read(&view, cx, |app| app.show_help));
+
+    // `v` opens the picker, which takes the keyboard for itself.
+    click(cx, "key-volumes");
+    assert!(read(&view, cx, |app| app.volumes_open));
+    press(cx, "escape");
+    assert!(!read(&view, cx, |app| app.volumes_open));
+
+    // Moving is four keys and no one click, so that hint stays a label.
+    assert!(cx.debug_bounds("key-move").is_none());
+
+    // `space` marks the selection, as the key does.
+    assert!(read(&view, cx, |app| app.marks.is_empty()));
+    click(cx, "key-mark");
+    assert_eq!(read(&view, cx, |app| app.marks.len()), 1);
+
+    // And on the review screen the footer's hints are buttons too.
+    click(cx, "key-review");
+    assert_eq!(read(&view, cx, |app| app.screen), Screen::Review);
+    click(cx, "key-back");
+    assert_eq!(read(&view, cx, |app| app.screen), Screen::Explore);
 }

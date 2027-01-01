@@ -4,7 +4,7 @@ GPUI treemap for finding what fills a disk, marking it, and removing it after
 a review. Local directories and SSH hosts.
 
 Port of [tobi/disktree](https://github.com/tobi/disktree) 1.6.0
-(upstream commit `a1d24b2`, pinned in `.omaxian-upstream-commit`). Full upstream
+(upstream commit `a487cc7`, tag `v1.6.0`, pinned in `.omaxian-upstream-commit`). Full upstream
 docs: [`README.upstream.md`](README.upstream.md).
 
 This is a **standalone app**, not a Quickshell plugin. It lives under
@@ -40,16 +40,14 @@ to that toolchain (the one named by `rust-toolchain.toml`, not the default
 ## Install
 
 ```bash
-community-apps/disktree/install.sh  # rustup + make install (see below)
+community-apps/disktree/install.sh  # pinned binary (see below)
 ```
 
-Upstream has published no tag or binary release for 1.6.0 (the newest binary is
-0.11.0), so the port has no `.omaxian-prebuilt` and `install.sh` builds from
-source: rustup and the build packages are needed. When upstream publishes a
-binary for the pinned commit, add the pin back (`url=`, `sha256=`, `tree=`,
-`src=`; see [`../README.md`](../README.md#pre-built-binaries-omaxian-prebuilt)),
-and make `install_prebuilt` in `install.sh` install `disktree-cli` too, as the
-Makefile does.
+By default `install.sh` downloads upstream's 1.6.0 release binary and
+`disktree-cli`, checked against the sha256 in `.omaxian-prebuilt`; Rust and the
+build packages are only needed with `--from-source`. On a version bump, update
+`url=`, `sha256=`, `bin=` and `src=` by hand (see
+[`../README.md`](../README.md#pre-built-binaries-omaxian-prebuilt)).
 
 | Path | Role |
 | ---- | ---- |

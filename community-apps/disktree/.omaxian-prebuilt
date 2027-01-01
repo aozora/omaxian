@@ -1,0 +1,7 @@
+# Pre-built binary for install.sh (see community-apps/lib/prebuilt.sh).
+# Upstream release: Omaxian's disktree changes are packaging-only.
+url=https://github.com/tobi/disktree/releases/download/v1.6.0/disktree-1.6.0-x86_64-linux.tar.gz
+sha256=f5e4e74f7a8ac90973dc12418bff0648803290b90f5b31a8d523315e21b23f48
+src=88d0706f1b7ec1168a67345396039f77252dde8b82f9414e6ed71cb241c71167
+bin=disktree-1.6.0-x86_64-linux/disktree
+arch=x86_64

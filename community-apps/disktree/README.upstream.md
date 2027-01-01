@@ -70,6 +70,12 @@ first build even if `rustup default` points at something older.
 
 ### macOS
 
+On APFS, the disk meter shows available capacity including space macOS
+can purge. The breakdown shows how many bytes are free now. Cache storage
+uses the same estimate when raw free space falls below its headroom
+threshold. The removal summary measures the change in raw free blocks on
+the scanned volume.
+
 Download `disktree-*-aarch64-macos.zip` (`x86_64-macos` for an Intel Mac)
 from the [latest release](https://github.com/tobi/disktree/releases/latest),
 unzip it, and drag `disktree.app` into Applications. macOS 11 or newer.
@@ -295,7 +301,10 @@ tool-owned data. The remote helper itself has no delete operation.
 ### The screen
 
 - **Top:** the trail from `/`, then what is measured — **Size**, **Files** or
-  **Age**, **Hidden files**, **Apparent size**, and the depth drawn. In the
+  **Age**, **Hidden files**, **Apparent size**, and the depth drawn. Click
+  the empty space beside the trail, or press `ctrl l`, and the trail becomes
+  a text field holding the path: copy it, or type or paste another and press
+  Enter to go there. In the
   tree a crumb goes there, and its ▾ lists its siblings, largest first with
   their share and size, to jump sideways (arrows and Enter work too). Above
   the scanned root a crumb is dimmer, and clicking it widens the scan to
@@ -387,10 +396,11 @@ and shows how much free space was actually gained.
 | `esc` while scanning | stop the scan |
 | `v` | choose a local/SSH source and root |
 | `ctrl o` (`⌘O` on macOS) | choose another directory to scan |
+| `ctrl l` (`⌘L` on macOS) | type or paste a path to go to; `esc` puts the trail back |
 | `g` | the whole disk |
 | `p` | show or hide the selection line |
 | `o` | show it in Finder, File Explorer or the file manager |
-| right-click | show that tile in Finder, File Explorer or the file manager |
+| right-click | open that directory in Finder, File Explorer or the file manager; a file is shown selected in its own |
 | `?` | every key |
 | `q` | quit |
 
@@ -400,6 +410,9 @@ window quits); other ⌘ chords are left to the system. On Linux and Windows
 the same work with ctrl, with F5 to rescan too.
 
 The key list closes with `esc`, its Close button, or a click outside it.
+
+Every hint in the bar along the bottom is also a button for its key, on the
+review screen as well; `hjkl` is four keys and stays a label.
 
 On the review screen: `m` trash, `p` permanent, `!` unmark all, `enter`
 commits, `esc` goes back. Or hand the list on instead of acting on it: `s`
@@ -444,8 +457,10 @@ directory path and choose **Scan directory**. Enter acts on the focused
 host/path field or the highlighted mount. Escape cancels discovery and
 returns to the current scan, or the idle welcome screen at startup.
 
-During exploration, press `v`, click **Source…** beside the disk name,
-or click the disktree logo to reopen the same chooser. The source being
+During exploration, press `v`, click the disk's name or **Source…**
+beside it, or click the disktree logo to reopen the same chooser. When
+the scan is of a whole volume, its crumb in the trail (`C:\` or `/`)
+opens it too. The source being
 browsed is shown explicitly, and connecting never retargets an existing
 scan. Changing machines on acceptance clears the old machine's marks,
 identity and navigation history; an absolute path is not an identity

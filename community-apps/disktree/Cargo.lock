@@ -1657,6 +1657,7 @@ dependencies = [
 name = "disktree-scanner"
 version = "1.6.0"
 dependencies = [
+ "core-foundation 0.10.1",
  "io-uring",
  "lz4_flex",
  "proptest",
@@ -9110,6 +9111,13 @@ name = "xtask"
 version = "1.6.0"
 dependencies = [
  "disktree-core",
+ "disktree-scanner",
+ "libc",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

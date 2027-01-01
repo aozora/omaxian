@@ -68,7 +68,7 @@ Who builds them:
 
 | App | Binary |
 | --- | ------ |
-| disktree | None at present: upstream has published no binary for the pinned version, so it builds from source. A future upstream release is pinned by hand |
+| disktree | Upstream's release binary, pinned by hand in `.omaxian-prebuilt` |
 | omamail | Upstream's release binary, pinned by version and sha256 in its `install.sh`; no source build |
 | omazed | None needed: bash scripts copied from this tree |
 | Every other app | `.github/workflows/community-apps.yml`: builds in `debian:trixie`, checks the binary on a clean trixie with only `apt` (libraries resolve; Qt apps also start headless with their QML loaded, which catches QML written for a newer Qt), publishes release `apps-<sha7>`, and opens a PR that rewrites `.omaxian-prebuilt` |
