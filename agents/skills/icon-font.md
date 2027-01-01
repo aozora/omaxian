@@ -6,7 +6,9 @@ Omaxian does **not** ship Omarchy's branded `omarchy.ttf` or the
 `omarchy dev font` workflow. There is no package-owned
 `/usr/share/fonts/omarchy/` tree. The session uses JetBrains Mono (and other
 Nerd Fonts) from `omaxian/.local/share/fonts/` plus `fonts-jetbrains-mono` /
-`papirus-icon-theme` from apt.
+`papirus-icon-theme` from apt. `omaxian/.config/fontconfig/conf.d/50-omaxian.conf`
+aliases `monospace` to `JetBrainsMono Nerd Font`, so bar glyphs paint in a
+Nerd Font rather than Debian's DejaVu Sans Mono.
 
 ## What to use
 

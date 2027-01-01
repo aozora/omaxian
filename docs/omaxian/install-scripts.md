@@ -181,7 +181,7 @@ sudo ./scripts/setup.sh --deploy     # then run install.sh + deploy.sh as you
 | Session | Enables `use-session-dbus` in `/etc/X11/Xsession.options` so Quickshell reaches the bus. |
 | Privileged helper | Installs root-owned `/usr/local/libexec/omaxian/omarchy-dns`. |
 | Media Viewer | Installs [`community-apps/omaview`](../../community-apps/omaview/) into the target user’s `~/.local` as the picture viewer (not with `--minimal`). |
-| Fonts | Copies bundled fonts into the target user’s `~/.local/share/fonts` and runs `fc-cache`. |
+| Fonts | Copies bundled fonts into the target user’s `~/.local/share/fonts` and runs `fc-cache`. The `monospace` → JetBrainsMono Nerd Font alias is a dotfile: `deploy.sh` installs `~/.config/fontconfig/conf.d/50-omaxian.conf`. |
 | Idempotent | Safe to re-run. |
 
 On non-systemd hosts it may pull **elogind** so `loginctl` / `xss-lock` work.

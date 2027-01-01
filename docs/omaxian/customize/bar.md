@@ -261,6 +261,6 @@ is hidden from the available list.
 | `~/.config/omarchy/shell.toml` | live (file-watched) |
 | Theme `colors.toml` / `shell.toml` | `omarchy-restart-shell` |
 | `Commons/Style.qml`, `Services/BarPalette.qml`, any `.qml` | `omarchy-restart-shell` |
-| System font (`omarchy-font-set`) | live (resolved via fontconfig at paint time) |
+| System font (`~/.config/fontconfig/fonts.conf` overrides the shipped `conf.d/50-omaxian.conf`) | next login (resolved via fontconfig at paint time) |
 
 Workspace pills on a multi-monitor bar: [displays.md](displays.md).
