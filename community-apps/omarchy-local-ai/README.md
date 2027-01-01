@@ -6,7 +6,7 @@ your GPU, with a key-protected loopback endpoint. Apps such as Flowtunes (music)
 and Fantasi drive it through `omarchy-agent-local`.
 
 Port of [omacom/omarchy-local-ai](https://github.com/omacom/omarchy-local-ai)
-(upstream commit `5a33887`, v0.26.0, pinned in
+(upstream commit `b10f9b1`, v0.33.0, pinned in
 `.omaxian-upstream-commit`). Upstream docs: [`README.upstream.md`](README.upstream.md)
 and [`docs/engine.md`](docs/engine.md).
 
